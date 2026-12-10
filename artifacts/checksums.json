@@ -1,0 +1,34 @@
+{
+  "SKYCHROME-v2.8.0-website.zip": {
+    "bytes": 2234900,
+    "sha256": "e977a164b5d5c9a4b8634ea60b7e250da705d92ff0e3d5a20c7e829e464d0ff7"
+  },
+  "SKYCHROME-v2.8.0-source.zip": {
+    "bytes": 3532973,
+    "sha256": "19bd2d08503b54346e1e8b286c4f79a60f08cd2a3aa55adfa16891fa47fbae6b"
+  },
+  "SKYCHROME-v2.9.0-website.zip": {
+    "bytes": 2250049,
+    "sha256": "a47b11898dc11af86b083528e221caced8abb0502a562066ffc5615d8e272802"
+  },
+  "SKYCHROME-v2.9.0-source.zip": {
+    "bytes": 3543035,
+    "sha256": "08a744859bf415c9d7cf03688d9a74371a7ebdbe981d66f3510b338e595c7aeb"
+  },
+  "SKYCHROME-v3.0.0-website.zip": {
+    "bytes": 13822088,
+    "sha256": "af4e7881f0f0f614a34abb7df3efff1dee8e1e15d0d61a8dadbd1fa35e6c4b80"
+  },
+  "SKYCHROME-v3.0.0-source.zip": {
+    "bytes": 15109406,
+    "sha256": "342228ccca0244a1c3289a2f9d5e170d4ac28f08273a9f5c40f469a63e70f2da"
+  },
+  "SKYCHROME-v3.1.0-website.zip": {
+    "bytes": 13833450,
+    "sha256": "f8f553b812d5bb6cb9b4f0dce146c347bb5f35bf4d5315e3a408bc72308abe19"
+  },
+  "SKYCHROME-v3.1.0-source.zip": {
+    "bytes": 15120551,
+    "sha256": "38e4ab96bf09aeebc1ef8f75e58785860bfa96594f6887affb7b8be569a61105"
+  }
+}

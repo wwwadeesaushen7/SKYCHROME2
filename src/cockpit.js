@@ -18,6 +18,41 @@ export function instrumentTelemetry(state) {
   };
 }
 
+// FPV camera pose (v3.5.0): the screen rotates WITH the jet. When enabled
+// the eye is rigidly attached to the airframe — position offset rotated by
+// the same pitch/yaw/(bank+roll) Euler the jet mesh uses, and the camera
+// rotation equals that Euler, so banking, rolling and pitching rotate the
+// horizon exactly as the pilot would see it. When disabled, returns the
+// legacy level-camera pose byte-for-byte.
+export function fpvCameraPose(player, { enabled = true, shakeX = 0, shakeY = 0 } = {}) {
+  const eyeY = 1.8 + shakeY;
+  if (!enabled)
+    return {
+      position: { x: player.x + shakeX, y: player.y + eyeY, z: -6 },
+      rotation: null, // caller uses legacy lookAt
+    };
+  const roll = player.bank + (player.roll || 0),
+    pitch = player.pitch || 0,
+    yaw = player.yaw || 0,
+    // Local eye offset (shakeX, eyeY, -6) rotated Rz(roll) -> Ry(yaw) ->
+    // Rx(pitch), matching the simulation's local->world transform.
+    cosR = Math.cos(roll),
+    sinR = Math.sin(roll),
+    h = cosR * shakeX - sinR * eyeY,
+    l = sinR * shakeX + cosR * eyeY,
+    cosY = Math.cos(yaw),
+    sinY = Math.sin(yaw),
+    p = -sinY * h + cosY * -6;
+  return {
+    position: {
+      x: player.x + cosY * h + sinY * -6,
+      y: player.y + Math.cos(pitch) * l - Math.sin(pitch) * p,
+      z: Math.sin(pitch) * l + Math.cos(pitch) * p,
+    },
+    rotation: { x: pitch, y: yaw, z: roll },
+  };
+}
+
 export class Cockpit {
   constructor(camera) {
     this.camera = camera;
@@ -28,20 +63,23 @@ export class Cockpit {
     this.group.add(this.frame);
     this.dark = new T.MeshStandardMaterial({
       color: 0x10191e,
-      metalness: 0.55,
-      roughness: 0.6,
+      metalness: 0.62,
+      roughness: 0.48,
+      envMapIntensity: 1.15,
     });
     this.trim = new T.MeshStandardMaterial({
-      color: 0x42515b,
-      metalness: 0.8,
-      roughness: 0.4,
+      color: 0x4d5f6a,
+      metalness: 0.88,
+      roughness: 0.3,
+      envMapIntensity: 1.35,
     });
     this.canvas = document.createElement("canvas");
-    this.canvas.width = 1024;
-    this.canvas.height = 384;
+    this.canvas.width = 2048;
+    this.canvas.height = 768;
     this.context = this.canvas.getContext("2d");
     this.texture = new T.CanvasTexture(this.canvas);
     this.texture.colorSpace = T.SRGBColorSpace;
+    this.texture.anisotropy = 16;
     const display = new T.Mesh(
       new T.PlaneGeometry(2.5, 0.65),
       new T.MeshBasicMaterial({ map: this.texture, toneMapped: false }),
@@ -94,10 +132,11 @@ export class Cockpit {
       }
     }
     this.hudCanvas = document.createElement("canvas");
-    this.hudCanvas.width = 512;
-    this.hudCanvas.height = 320;
+    this.hudCanvas.width = 1024;
+    this.hudCanvas.height = 640;
     this.hudTexture = new T.CanvasTexture(this.hudCanvas);
     this.hudTexture.colorSpace = T.SRGBColorSpace;
+    this.hudTexture.anisotropy = 16;
     const hud = new T.Mesh(
       new T.PlaneGeometry(1.3, 0.8),
       new T.MeshBasicMaterial({
@@ -186,8 +225,9 @@ export class Cockpit {
     this.lastUpdate = now;
     const d = instrumentTelemetry(state);
     this.telemetry = d;
-    const c = this.context,
-      cyan = d.space ? "#ffba78" : "#a2efdf";
+    const c = this.context;
+    c.setTransform(2, 0, 0, 2, 0, 0);
+    const cyan = d.space ? "#ffba78" : "#a2efdf";
     c.fillStyle = "#080f15";
     c.fillRect(0, 0, 1024, 384);
     c.strokeStyle = "#354850";
@@ -291,6 +331,7 @@ export class Cockpit {
     c.fillText("RADAR", 610, 75);
     this.texture.needsUpdate = true;
     const h = this.hudCanvas.getContext("2d");
+    h.setTransform(2, 0, 0, 2, 0, 0);
     h.clearRect(0, 0, 512, 320);
     h.strokeStyle = "#b8ffbd";
     h.fillStyle = "#b8ffbd";

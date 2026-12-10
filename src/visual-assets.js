@@ -24,7 +24,7 @@ function image(name, color = false) {
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
   texture.magFilter = T.LinearFilter;
   texture.minFilter = T.LinearMipmapLinearFilter;
-  texture.anisotropy = 8;
+  texture.anisotropy = 16;
   if (color) texture.colorSpace = T.SRGBColorSpace;
   const ready = track(
     new Promise((resolve, reject) => {

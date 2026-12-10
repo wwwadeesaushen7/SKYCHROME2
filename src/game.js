@@ -7,10 +7,24 @@ import {
 import { SPACE_MISSIONS, updateSpaceFlight } from "./space.js";
 import { UpgradeRenderer } from "./world.js";
 import { createCannonBuffers } from "./cannon-audio.js";
-import { groundGeometry } from "./scenery.js";
+import {
+  treeGeometry,
+  rockGeometry,
+  DETAIL_RULES,
+  foliageDetailTexture,
+  planDetailPlacements,
+} from "./scenery.js";
 import { distantHeight } from "./terrain-shape.js";
 import { airframeTextures } from "./airframe-textures.js";
+import { skinPatternTexture } from "./skin-patterns.js";
 import { CombatEffects } from "./combat-effects.js";
+import { fpvCameraPose } from "./cockpit.js";
+import {
+  GRAPHICS_QUALITY,
+  normalizeQuality,
+  defaultQuality,
+  isHighEndQuality,
+} from "./graphics-quality.js";
 import { MeshDepthMaterial, MeshStandardMaterial } from "./three.js";
 import "./upgrades.css";
 import {
@@ -240,7 +254,7 @@ function sa(i = "azure") {
 }
 function ia() {
   if (pe.has("waves")) return pe.get("waves");
-  const i = 128,
+  const i = 256,
     e = new Float32Array(i * i),
     s = new Uint8Array(i * i * 4);
   for (let o = 0; o < i; o++)
@@ -264,6 +278,7 @@ function ia() {
         (s[a + 3] = Y(r / 4, o / 4, 32, 33) * 255));
     }
   const n = ns(s, i, i);
+  n.anisotropy = 16;
   return (pe.set("waves", n), n);
 }
 function aa() {
@@ -338,9 +353,9 @@ function Xt(i) {
 function Zt() {
   if (ut) return ut;
   const c = Array.from({ length: 6 }, (l, d) => {
-      const u = Xt(64),
+      const u = Xt(256),
         p = u.getContext("2d"),
-        v = p.createLinearGradient(0, 0, 0, 64);
+        v = p.createLinearGradient(0, 0, 0, 256);
       return (
         v.addColorStop(0, d === 3 ? "#26353e" : "#b6d6e6"),
         v.addColorStop(0.48, "#e3ebdf"),
@@ -349,7 +364,7 @@ function Zt() {
         (p.fillStyle = v),
         p.fillRect(0, 0, 64, 64),
         d !== 3 &&
-          ((p.fillStyle = "rgba(255,247,218,.45)"), p.fillRect(6, 10, 40, 3)),
+          ((p.fillStyle = "rgba(255,247,218,.45)"), p.fillRect(24, 40, 160, 12)),
         u
       );
     }),
@@ -368,15 +383,15 @@ function ra(i) {
     n = new B(i.sun),
     o = new he(...i.sunDirection).normalize(),
     r = Array.from({ length: 6 }, (c, h) => {
-      const l = Xt(64),
+      const l = Xt(256),
         d = l.getContext("2d"),
-        u = d.createImageData(64, 64),
+        u = d.createImageData(256, 256),
         p = new he(),
         v = new B();
-      for (let w = 0; w < 64; w++)
-        for (let y = 0; y < 64; y++) {
-          const m = (y / 63) * 2 - 1,
-            b = 1 - (w / 63) * 2;
+      for (let w = 0; w < 256; w++)
+        for (let y = 0; y < 256; y++) {
+          const m = (y / 255) * 2 - 1,
+            b = 1 - (w / 255) * 2;
           (h === 0
             ? p.set(1, b, -m)
             : h === 1
@@ -390,7 +405,7 @@ function ra(i) {
                     : p.set(-m, b, -1),
             p.normalize(),
             v.copy(s).lerp(p.y > 0 ? e : t, Math.min(1, Math.abs(p.y) * 1.5)));
-          const S = Math.pow(Math.max(0, p.dot(o)), 80) * 0.5;
+          const S = Math.pow(Math.max(0, p.dot(o)), 420) * 2.4 + Math.pow(Math.max(0, p.dot(o)), 36) * 0.32;
           ((v.r += n.r * S),
             (v.g += n.g * S),
             (v.b += n.b * S),
@@ -402,7 +417,7 @@ function ra(i) {
                 Math.min(255, v.b * 255),
                 255,
               ],
-              (w * 64 + y) * 4,
+              (w * 256 + y) * 4,
             ));
         }
       return (d.putImageData(u, 0, 0), l);
@@ -612,7 +627,7 @@ function ga(i, e, s) {
         time: { value: 0 },
         shallow: { value: new B(s?.shallow || 4368032) },
       },
-      vertexShader: `uniform float worldDistance;attribute float islandZ;varying vec2 vUv;varying float vDepth;void main(){vUv=uv;vec3 p=position;p.z+=mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.;vec4 mv=modelViewMatrix*vec4(p,1.);vDepth=-mv.z;gl_Position=projectionMatrix*mv;}`,
+      vertexShader: `uniform float worldDistance;uniform float time;attribute float islandZ;varying vec2 vUv;varying float vDepth;void main(){vUv=uv;vec3 p=position;p.z+=mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.;float edge=abs(uv.y*2.-1.);p.y+=.42+.38*sin(time*1.25+uv.x*.9-edge*4.2);vec4 mv=modelViewMatrix*vec4(p,1.);vDepth=-mv.z;gl_Position=projectionMatrix*mv;}`,
       fragmentShader:
         zt +
         "uniform float time;uniform vec3 shallow;varying vec2 vUv;varying float vDepth;void main(){float edge=abs(vUv.y*2.-1.);float fade=(1.-edge)*(1.-edge);float wash=.6+.4*sin(vUv.x*3.+time*1.4-edge*22.);float foam=(1.-smoothstep(.01,.12,edge))*wash;float alpha=max(fade*.18,foam*.5)*(1.-smoothstep(600.,2000.,vDepth));if(alpha<.005)discard;gl_FragColor=vec4(displayColor(mix(shallow,vec3(.85,.9,.88),foam*.85)),alpha);}",
@@ -769,88 +784,130 @@ class va {
   }
 }
 function ya(i, e) {
-  const s = groundGeometry(i),
-    t = 384,
-    n = new MeshStandardMaterial({
+  // v3.5.0: multi-kind instanced forest/rocks. One InstancedMesh per kind
+  // (broadleaf/pine/palm/dry/rock) in a Group; userData.total is the placed
+  // count and setDetailCount() (below) applies the quality-tier budget.
+  const rules = DETAIL_RULES[i] || DETAIL_RULES.azure;
+  const kinds = [...new Set(rules.map((r) => r.kind))];
+  const CAPACITY = 2800;
+  const time = { value: 0 };
+  const group = new Kt();
+  const meshes = {};
+  const wrapShader = (sway) => (shader) => {
+    shader.uniforms.worldDistance = e;
+    shader.uniforms.detailTime = time;
+    shader.vertexShader =
+      "uniform float worldDistance;uniform float detailTime;attribute float islandZ;\n" +
+      shader.vertexShader;
+    if (sway)
+      shader.vertexShader = shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        // Wind sway: canopy (local y above the trunk) bends gently, phase
+        // from the instance position so neighbours do not move in lockstep.
+        float swayAmt = smoothstep(0.55, 2.1, position.y) * 0.045;
+        float swayPhase = detailTime * 1.35 + instanceMatrix[3].x * 0.11 + instanceMatrix[3].z * 0.07 + islandZ * 0.05;
+        transformed.x += sin(swayPhase) * swayAmt;
+        transformed.z += cos(swayPhase * 0.83) * swayAmt * 0.6;`,
+      );
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <project_vertex>",
+      fi.project_vertex.replace(
+        "mvPosition = instanceMatrix * mvPosition;",
+        `mvPosition = instanceMatrix * mvPosition;mvPosition.z+=mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.;`,
+      ),
+    );
+  };
+  for (const kind of kinds) {
+    const share = rules
+      .filter((r) => r.kind === kind)
+      .reduce((sum, r) => sum + r.share, 0);
+    const capacity = CAPACITY;
+    const geometry = kind === "rock" ? rockGeometry() : treeGeometry(kind);
+    const material = new MeshStandardMaterial({
       color: 16777215,
       vertexColors: true,
-      roughness: 0.96,
-    }),
-    o = new ge(s, n, t),
-    r = new Float32Array(t),
-    a = new is(),
-    c = new B();
-  let h = 0;
-  for (const l of Et(i))
-    for (let d = 0; d < 144 && h < (l.id + 1) * 24; d++) {
-      const u = (Ce(d, l.id, 41) - 0.5) * l.width * 0.78,
-        p = (Ce(d, l.id, 77) - 0.5) * l.depth * 0.78,
-        v = Fs(l, u, p);
-      if (v < 8 || v > 150) continue;
-      if (
-        i === "azure" &&
-        (v > 115 ||
-          Math.hypot(
-            Fs(l, u + 3, p) - Fs(l, u - 3, p),
-            Fs(l, u, p + 3) - Fs(l, u, p - 3),
-          ) /
-            6 >
-            0.72)
-      )
-        continue;
-      const w = 1.8 + Ce(d, l.id, 98) * 2.8,
-        y = i === "azure",
-        m = y ? w * 1.45 : w * 0.65;
-      (a.position.set(
-        l.x + l.cos * u + l.sin * p,
-        v + m * 0.65,
-        -l.sin * u + l.cos * p,
-      ),
-        a.rotation.set(0, d * 1.6, y ? 0 : 0.25),
-        a.scale.set(w, m, w * 0.85),
-        a.updateMatrix(),
-        o.setMatrixAt(h, a.matrix),
-        (r[h] = l.z),
-        c
-          .setHex(
-            y
-              ? 16777215
-              : i === "glacier"
-                ? 9016989
-                : i === "canyon"
-                  ? 9136455
-                  : 3554109,
-          )
-          .multiplyScalar(0.8 + Ce(d, l.id, 19) * 0.4),
-        o.setColorAt(h, c),
-        h++);
+      map: foliageDetailTexture(),
+      roughness: kind === "rock" ? 0.97 : 0.92,
+      envMapIntensity: 0.55,
+    });
+    material.onBeforeCompile = wrapShader(kind !== "rock");
+    material.customProgramCacheKey = () =>
+      kind === "rock" ? "wrapped-rock-detail-v35" : "wrapped-tree-detail-v35";
+    const mesh = new ge(geometry, material, capacity);
+    mesh.customDepthMaterial = new MeshDepthMaterial({ depthPacking: 3201 });
+    mesh.customDepthMaterial.onBeforeCompile = wrapShader(kind !== "rock");
+    mesh.customDepthMaterial.customProgramCacheKey = () =>
+      kind === "rock" ? "wrapped-rock-depth-v35" : "wrapped-tree-depth-v35";
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.userData = { kind, capacity, islandZ: new Float32Array(capacity), placed: 0 };
+    meshes[kind] = mesh;
+    group.add(mesh);
+  }
+  const dummy = new is();
+  const colour = new B();
+  const rockTint =
+    i === "glacier" ? 9016989 : i === "canyon" ? 9136455 : i === "caldera" ? 3554109 : 9868950;
+  let total = 0;
+  for (const spot of planDetailPlacements(i, Et(i), Fs)) {
+    const mesh = meshes[spot.kind];
+    if (!mesh || mesh.userData.placed >= mesh.userData.capacity) continue;
+    const idx = mesh.userData.placed;
+    const isTree = spot.kind !== "rock";
+    if (isTree) {
+      const heightScale =
+        spot.kind === "palm"
+          ? spot.size * 1.25
+          : spot.kind === "pine"
+            ? spot.size * 1.35
+            : spot.size * 1.12;
+      dummy.position.set(spot.x, spot.y - 0.18, spot.z);
+      dummy.rotation.set(spot.leanX, spot.rotationY, spot.leanZ);
+      dummy.scale.set(spot.size, heightScale, spot.size * spot.squash);
+      colour.setHex(16777215).multiplyScalar(spot.tint);
+      if (i === "glacier" && spot.kind === "pine") colour.lerp(new B(0xdfeaf2), 0.34);
+      if (i === "caldera" && spot.kind === "pine") colour.multiplyScalar(0.72);
+    } else {
+      const m = spot.size * 0.62;
+      dummy.position.set(spot.x, spot.y + m * 0.32, spot.z);
+      dummy.rotation.set(spot.leanX * 4, spot.rotationY, 0.25 + spot.leanZ * 4);
+      dummy.scale.set(spot.size, m, spot.size * 0.85);
+      colour.setHex(rockTint).multiplyScalar(spot.tint);
     }
-  return (
-    s.setAttribute("islandZ", new Ls(r, 1)),
-    (n.onBeforeCompile = (l) => {
-      ((l.uniforms.worldDistance = e),
-        (l.vertexShader =
-          `uniform float worldDistance;attribute float islandZ;
-` + l.vertexShader),
-        (l.vertexShader = l.vertexShader.replace(
-          "#include <project_vertex>",
-          fi.project_vertex.replace(
-            "mvPosition = instanceMatrix * mvPosition;",
-            `mvPosition = instanceMatrix * mvPosition;mvPosition.z+=mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.;`,
-          ),
-        )));
-    }),
-    (n.customProgramCacheKey = () => "wrapped-ground-detail-v1"),
-    (o.customDepthMaterial = new MeshDepthMaterial({ depthPacking: 3201 })),
-    (o.customDepthMaterial.onBeforeCompile = n.onBeforeCompile),
-    (o.customDepthMaterial.customProgramCacheKey = () =>
-      "wrapped-scenery-depth-v3"),
-    (o.castShadow = o.receiveShadow = true),
-    (o.frustumCulled = !1),
-    (o.userData.total = h),
-    (o.count = h),
-    o
-  );
+    dummy.updateMatrix();
+    mesh.setMatrixAt(idx, dummy.matrix);
+    mesh.setColorAt(idx, colour);
+    mesh.userData.islandZ[idx] = spot.islandZ;
+    mesh.userData.placed++;
+    total++;
+  }
+  for (const mesh of Object.values(meshes)) {
+    mesh.geometry.setAttribute(
+      "islandZ",
+      new Ls(mesh.userData.islandZ, 1),
+    );
+    mesh.count = mesh.userData.placed;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+  group.userData = { total, time, meshes };
+  group.count = total;
+  return group;
+}
+function setDetailCount(group, budget) {
+  if (!group?.userData?.meshes) return;
+  const total = group.userData.total || 0;
+  const wanted = Math.max(0, Math.min(total, budget));
+  let shown = 0;
+  for (const mesh of Object.values(group.userData.meshes)) {
+    const placed = mesh.userData.placed;
+    mesh.count =
+      total === 0 ? 0 : Math.min(placed, Math.round((placed / total) * wanted));
+    shown += mesh.count;
+  }
+  group.count = shown;
 }
 class wa {
   constructor(e) {
@@ -1027,7 +1084,8 @@ function Hs(i = !1, e = "arctic") {
         });
   if (!i) {
     const y = Zt();
-    ((t.map = y.panels),
+    ((t.map = At(e).pattern ? skinPatternTexture(At(e)) : y.panels),
+      At(e).pattern && t.color.set("#ffffff"),
       (t.normalMap = y.panelNormal),
       t.normalScale.set(0.24, 0.24),
       (t.roughnessMap = y.paintRoughness));
@@ -1246,11 +1304,7 @@ function Hs(i = !1, e = "arctic") {
   }
   return ((s.userData.metal = t), (s.userData.accent = o), s);
 }
-const Be = {
-  low: { pixels: 48e4, dpr: 1, clouds: 6, particles: 35 },
-  balanced: { pixels: 144e4, dpr: 1.5, clouds: 14, particles: 60 },
-  high: { pixels: 384e4, dpr: 2, clouds: 24, particles: 90 },
-};
+const Be = GRAPHICS_QUALITY;
 function ka() {
   const i = Hs(!0),
     e = [],
@@ -1297,7 +1351,7 @@ class Ma {
       this.renderer.setClearColor(10736856),
       (this.renderer.outputColorSpace = Tt),
       (this.renderer.toneMapping = Ri),
-      (this.renderer.toneMappingExposure = 0.92),
+      (this.renderer.toneMappingExposure = 1.0),
       e.appendChild(this.renderer.domElement),
       this.renderer.domElement.setAttribute(
         "aria-label",
@@ -1502,13 +1556,10 @@ class Ma {
       (this.shoreline = ga(Et(this.mapId), this.worldDistance, s)),
       this.scene.add(this.shoreline),
       (this.detailMesh = ya(this.mapId, this.worldDistance)),
-      (this.detailMesh.count =
-        this.settings.quality === "low"
-          ? 0
-          : Math.min(
-              this.detailMesh.userData.total,
-              this.settings.quality === "high" ? 256 : 160,
-            )),
+      setDetailCount(
+        this.detailMesh,
+        (Be[this.settings.quality] || Be.low).detailCount,
+      ),
       this.scene.add(this.detailMesh),
       e.forEach((r) => r.dispose()));
     const o = [];
@@ -1612,17 +1663,19 @@ class Ma {
       (s || e.adaptiveResolution !== !0) &&
         ((this.resolutionScale = 1), (this.fastSamples = 0)));
     const t = this.jet.userData.metal,
-      n = e.quality === "high" ? Zt().panelNormal : null;
+      n = isHighEndQuality(e.quality) ? Zt().panelNormal : null;
     (t.normalMap !== n && ((t.normalMap = n), (t.needsUpdate = !0)),
-      this.jet.userData.metal.color.set(At(e.finish).body),
+      // v3.4.0 pattern liveries carry their colours in the map itself, so
+      // the material colour must stay white and the map must swap with
+      // the finish; plain paints keep the panel map tinted by body colour.
+      (() => {
+        const paint = At(e.finish),
+          map = paint.pattern ? skinPatternTexture(paint) : Zt().panels;
+        if (t.map !== map) ((t.map = map), (t.needsUpdate = !0));
+        t.color.set(paint.pattern ? "#ffffff" : paint.body);
+      })(),
       this.jet.userData.accent.color.set(At(e.finish).accent),
-      (this.detailMesh.count =
-        e.quality === "low"
-          ? 0
-          : Math.min(
-              this.detailMesh.userData.total,
-              e.quality === "high" ? 256 : 160,
-            )),
+      setDetailCount(this.detailMesh, (Be[e.quality] || Be.low).detailCount),
       (this.cloudMesh.count = (Be[e.quality] || Be.low).clouds),
       this.resize());
   }
@@ -1638,9 +1691,13 @@ class Ma {
       ])
         c &&
           (this.scene.remove(c),
-          c.geometry.dispose(),
-          c.material.dispose(),
-          c.customDepthMaterial?.dispose());
+          c.traverse
+            ? c.traverse((o) => {
+                o.geometry?.dispose();
+                o.material?.dispose();
+                o.customDepthMaterial?.dispose();
+              })
+            : (c.geometry.dispose(), c.material.dispose()));
       ((this.mapId = t.id), this.buildIslands());
     }
     const o = n ? 5006729 : t.sky,
@@ -1752,24 +1809,55 @@ class Ma {
         a.bank + (a.roll || 0) + (n ? Math.sin(t * 0.22) * 0.06 : 0),
       ),
       (this.jet.visible = !o && e.health > 0));
-    const l = Math.max(0, (e.flight.thrust - 12.15) / 32);
+    const l = Math.max(0, (e.flight.thrust - 12.15) / 32),
+      ctl = e.flight.controls || { pitch: 0, roll: 0, yaw: 0, flap: 0 },
+      burner = Math.max(l, e.flight.afterburner || 0);
     for (const m of this.flames)
-      ((m.scale.y = (0.2 + l * 2.5) * (1 + Math.sin(t * 51) * 0.07)),
-        m.name === "flame" && (m.material.opacity = 0.18 + l * 0.48));
+      ((m.scale.y =
+        (0.25 + (e.flight.spool ?? 0.68) * 0.35 + burner * 2.2) *
+        (1 + Math.sin(t * 51) * 0.05 + Math.sin(t * 97) * 0.03 * burner)),
+        (m.name === "flame" || m.name === "innerFlame") &&
+          (m.material.opacity = 0.16 + burner * 0.5));
     for (const m of this.ailerons)
       m.rotation.x =
-        m.userData.side * (a.rollRate * 0.12 + a.bank * 0.35) - a.pitch * 0.25;
+        (m.userData.side || 1) * (ctl.roll * 0.42 + a.rollRate * 0.05) +
+        ctl.flap * 0.18;
+    for (const m of this.elevators || [])
+      m.rotation.x = -ctl.pitch * 0.55 + ctl.flap * 0.1;
+    for (const m of this.rudders || [])
+      m.rotation.y = ctl.yaw * 0.5 - ctl.roll * 0.12;
+    for (const m of this.flaps || []) m.rotation.x = ctl.flap * 0.62;
+    for (const m of this.vapour || [])
+      m.material &&
+        ((m.material.opacity = (e.flight.vapour || 0) * 0.42),
+        (m.visible = m.material.opacity > 0.01));
     ((this.airbrake.rotation.x = -e.flight.airbrake * 0.95),
       (this.shoreline.material.uniforms.time.value = e.time),
+      this.detailMesh.userData.time &&
+        (this.detailMesh.userData.time.value = e.time),
       this.effects.update(e, this.settings.quality, o, this.sunLight.position));
-    const d =
-        r && e.invincible > 0.45 && !this.settings.reduceMotion
-          ? Math.sin(t * 90) * 0.025
-          : 0,
+    const shk = this.settings.reduceMotion
+        ? 0
+        : (r && e.invincible > 0.45 ? 0.025 : 0) +
+          (e.flight.buffet || 0) * 0.055 +
+          Math.max(0, (e.flight.load || 1) - 3.5) * 0.009,
+      d = Math.sin(t * 90) * shk,
       u = this.camera.aspect < 1.2;
     o
-      ? (this.camera.position.set(a.x, a.y + 1.8, -6),
-        this.camera.lookAt(a.x, a.y + 1.8, -240))
+      ? (() => {
+          // v3.5.0 FPV: screen rotates with the jet (default on, toggle in
+          // Flight settings). The cockpit group is a camera child, so the
+          // dash/HUD stay fixed to the pilot while the world rolls.
+          const pose = fpvCameraPose(a, {
+            enabled: this.settings.fpvRoll !== !1,
+            shakeX: d,
+            shakeY: Math.sin(t * 83) * shk * 0.8,
+          });
+          this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+          if (pose.rotation)
+            this.camera.rotation.set(pose.rotation.x, pose.rotation.y, pose.rotation.z);
+          else this.camera.lookAt(a.x, a.y + 1.8, -240);
+        })()
       : n
         ? ((this.camera.position.x = pt(
             this.camera.position.x,
@@ -1787,9 +1875,17 @@ class Ma {
             s * 3,
           )),
           this.camera.lookAt(a.x + (u ? -5.5 : -14), a.y - 3, -100))
-        : (this.camera.position.set(a.x + d, a.y + 8, 37),
+        : (this.camera.position.set(
+            a.x + d,
+            a.y + 8 + Math.sin(t * 83) * shk * 0.8,
+            37,
+          ),
           this.camera.lookAt(a.x, a.y + 3, -180));
-    const p = e.boosting && !this.settings.reduceMotion ? 58 : 53,
+    const p = this.settings.reduceMotion
+        ? 53
+        : 53 +
+          Math.max(0, Math.min(1, (e.speed - 90) / 80)) * 3.5 +
+          burner * 3,
       v = pt(this.camera.fov, p, s * 3);
     (Math.abs(v - this.camera.fov) > 0.001 &&
       ((this.camera.fov = v), this.camera.updateProjectionMatrix()),
@@ -4144,10 +4240,10 @@ const Ms = {
   },
   Vs = Jt,
   Za = {
-    quality:
-      navigator.deviceMemory && navigator.deviceMemory <= 4
-        ? "low"
-        : "balanced",
+    quality: defaultQuality({
+      deviceMemory: navigator.deviceMemory,
+      hardwareConcurrency: navigator.hardwareConcurrency,
+    }),
     adaptiveResolution: !1,
     volume: 0.35,
     muted: !1,
@@ -4155,6 +4251,7 @@ const Ms = {
     musicEnabled: !0,
     musicVolume: 0.4,
     reduceMotion: !1,
+    fpvRoll: !0,
     assist: !0,
     finish: "arctic",
     aircraft: "spectre",
@@ -4167,6 +4264,8 @@ E.controlsVersion = 3;
 if (!AIRCRAFT.some((v) => v.id === E.aircraft)) E.aircraft = "spectre";
 if (!SPACECRAFT.some((v) => v.id === E.spacecraft)) E.spacecraft = "xwing";
 E.adaptiveResolution = E.adaptiveResolution === !0;
+E.fpvRoll = E.fpvRoll !== !1;
+E.quality = normalizeQuality(E.quality, Za.quality);
 const P = new Ga();
 let ot = P.profile.history,
   x = Ct[we(P.profile) - 1],
@@ -4231,8 +4330,8 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.1.0</span></div></section>
-  <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 21 skins</strong></button></div>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.5.0</span></div></section>
+  <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
       <div id="world" class="world"></div>
@@ -4724,7 +4823,7 @@ function It() {
     `
   <p class="modal-description">Beautiful skies, at your pace. Settings save on this device.</p>
   <div class="setting-label"><strong>Graphics quality</strong><span id="quality-description">${Rs(E.quality)}</span></div>
-  <div class="quality-options">${["low", "balanced", "high"].map((i) => `<button class="quality-option ${E.quality === i ? "selected" : ""}" data-quality="${i}" aria-pressed="${E.quality === i}">${A(i === "low" ? "bolt" : i === "balanced" ? "mountain" : "plane")}<strong>${i === "low" ? "Low" : i === "balanced" ? "Balanced" : "High"}</strong><small>${i === "low" ? "Battery saver" : i === "balanced" ? "Everyday flying" : "16 GB PC + GPU"}</small></button>`).join("")}</div>
+  <div class="quality-options">${["low", "balanced", "high", "ultra"].map((i) => `<button class="quality-option ${E.quality === i ? "selected" : ""}" data-quality="${i}" aria-pressed="${E.quality === i}">${A(i === "low" ? "bolt" : i === "balanced" ? "mountain" : "plane")}<strong>${i === "low" ? "Low" : i === "balanced" ? "Balanced" : i === "high" ? "High" : "Ultra"}</strong><small>${i === "low" ? "Battery saver" : i === "balanced" ? "Everyday flying" : i === "high" ? "16 GB PC + GPU" : "Maximum realism"}</small></button>`).join("")}</div>
   <label class="setting-row"><div><strong>Automatic resolution</strong><small>Allow lower sharpness to improve FPS. Off locks your selected preset.</small></div><input class="toggle" type="checkbox" id="adaptive-toggle" ${E.adaptiveResolution ? "checked" : ""}/></label>
   <p class="graphics-status" id="graphics-status" role="status">${Js()}</p>
   <button class="secondary-button" id="fps-boost">${A("bolt")} Boost FPS · Low + Automatic resolution</button>
@@ -4734,7 +4833,8 @@ function It() {
   ${K.settingsMarkup()}
   <label class="setting-row"><div><strong>Flight assist</strong><small>Aligns new shots with nearby targets; rounds fly straight</small></div><input class="toggle" type="checkbox" id="assist-toggle" ${E.assist ? "checked" : ""}/></label>
   <label class="setting-row"><div><strong>Reduced motion</strong><small>Disable camera shake and boost zoom</small></div><input class="toggle" type="checkbox" id="motion-toggle" ${E.reduceMotion ? "checked" : ""}/></label>
-  <div class="settings-footnote">${A("info")} Low, Balanced, and High stay fixed. Automatic resolution changes sharpness only when you enable it. High may run at a lower frame rate on slower hardware.${R?.softwareRenderer ? " Software rendering detected: enable browser hardware acceleration for better performance." : ""}</div>
+  <label class="setting-row"><div><strong>FPV screen rotation</strong><small>Cockpit view rolls, pitches and yaws with the jet — the horizon rotates as you bank and roll</small></div><input class="toggle" type="checkbox" id="fpv-roll-toggle" ${E.fpvRoll ? "checked" : ""}/></label>
+  <div class="settings-footnote">${A("info")} Low, Balanced, High and Ultra stay fixed. Automatic resolution changes sharpness only when you enable it. Ultra is maximum realism — 4K-class resolution, 8K shadows, dense volumetric clouds and full reflections — and may run at a lower frame rate on slower hardware.${R?.softwareRenderer ? " Software rendering detected: enable browser hardware acceleration for better performance." : ""}</div>
   <button class="secondary-button" id="settings-controls">${A("keys")} Configure controls ${A("arrow")}</button>`,
   ),
     document.querySelectorAll("[data-quality]").forEach(
@@ -4777,6 +4877,9 @@ function It() {
     (g("#motion-toggle").onchange = (i) => {
       ((E.reduceMotion = i.target.checked), Z());
     }),
+    (g("#fpv-roll-toggle").onchange = (i) => {
+      ((E.fpvRoll = i.target.checked), Z());
+    }),
     (g("#settings-controls").onclick = Xe));
 }
 function ci() {
@@ -4786,8 +4889,10 @@ function ci() {
 function Rs(i) {
   return i === "low"
     ? "Lower resolution and no shadow maps for slower devices."
-    : i === "high"
-      ? "Photographic materials, volumetric clouds, water reflections, bloom and detailed shadows. Highest visual quality."
+    : i === "ultra"
+      ? "Maximum realism: 2K airframe textures, 4K-class resolution, 8K shadows, dense volumetric clouds, full water reflections and 8x MSAA. Performance is not the priority here."
+      : i === "high"
+        ? "Photographic materials, volumetric clouds, water reflections, bloom and detailed shadows."
       : "Photographic materials, soft lighting and clouds with reduced scenery and reflections.";
 }
 const te = (i) =>
@@ -4809,7 +4914,7 @@ function Xe() {
   (Ee(
     "FLIGHT SCHOOL",
     "Make yourself at home.",
-    `<p class="modal-description">Move the mouse to aim; hold left click or Space to fire. WASD / arrows steer in the jet’s current roll orientation. Hold Q / E to roll left / right; release to return smoothly to level flight. The aiming camera stays level. Hold B for the airbrake. Tight turns and climbs use speed; release the brake and boost to recover from a stall. Click a key below to remap. Touchscreens use the flight stick and action buttons.</p><div class="controls-grid">${Object.entries(
+    `<p class="modal-description">Move the mouse to aim; hold left click or Space to fire. WASD / arrows steer in the jet’s current roll orientation. Hold Q / E to roll left / right; release to return smoothly to level flight. In cockpit (FPV) view the screen rolls, pitches and yaws with the jet, so the horizon rotates as you bank and roll — turn this off any time in Flight settings (FPV screen rotation). Hold B for the airbrake. Tight turns and climbs use speed; release the brake and boost to recover from a stall. Click a key below to remap. Touchscreens use the flight stick and action buttons.</p><div class="controls-grid">${Object.entries(
       {
         up: "Pitch up",
         down: "Pitch down",
@@ -4853,7 +4958,7 @@ function tn() {
   (Ee(
     "THE PILOT’S HANDBOOK",
     "A little flight school.",
-    `<p class="modal-description">An assisted combat flight game inspired by the original SKY CHROME Python game. Lift, drag and momentum now shape every manoeuvre.</p><div class="manual-sections"><div><span>01</span><div><h3>Find your line.</h3><p>Press V to switch between chase and a working 3D cockpit. Speed, altitude, attitude, radar, hull and energy instruments follow the simulation. Space mode uses inertial thrusters with no ground or aerodynamic stall. Use WASD or arrow keys to steer. Your jet builds momentum: climbs and hard turns bleed airspeed, while dives regain it. The instruments show actual simulated km/h and metres. G is load, V/S is climb rate, and AGL is clearance above the surface. Hold ${te(E.keys.brake)} to extend the airbrake. Below 195 km/h the wings begin losing lift; release the brake, level out and boost to recover. Sustained rolls also lose altitude. Hold ${te(E.keys.rollLeft)} / ${te(E.keys.rollRight)} to roll through 360°. Release to return smoothly to level flight; steering follows your bank while the aiming camera stays level. Follow the glowing green gates; each one earns 250 points and replenishes hull and boost.</p></div></div><div><span>02</span><div><h3>Own the engagement.</h3><p>Move the mouse to aim. Hold left click or Space to fire straight, converging cannon rounds. Aim at the target lead diamond; green sights indicate a nearby assisted shot. ${te(E.keys.missile)} launches a missile at your selected hostile. Each kill earns 500 points.</p></div></div><div><span>03</span><div><h3>Pick your pace.</h3><p>Hold Shift to engage afterburners. Watch your energy: empty tanks must recharge to 25%. Complete every displayed objective to win. Blue recon corridors require staying aligned at cruise speed until scanning completes; missed passes are replaced. Gold aircraft are marked aces. Terrain runs use lower gates. A fresh optional contract awards bonus points on victory. The time limit is a failure deadline, never a win condition. Press P or Escape to pause. Use Open Horizon for peaceful practice. Watch your clearance: hitting an island or the ocean destroys your aircraft. A collision with a hostile destroys both jets.</p></div></div></div><button class="secondary-button" id="manual-controls">${A("keys")} View & customize controls ${A("arrow")}</button><p class="modal-description"><a href="./credits.html" target="_blank" rel="noopener">Visual credits &amp; licenses</a></p>`,
+    `<p class="modal-description">An assisted combat flight game inspired by the original SKY CHROME Python game. Lift, drag and momentum now shape every manoeuvre.</p><div class="manual-sections"><div><span>01</span><div><h3>Find your line.</h3><p>Press V to switch between chase and a working 3D cockpit. Speed, altitude, attitude, radar, hull and energy instruments follow the simulation. Space mode uses inertial thrusters with no ground or aerodynamic stall. Use WASD or arrow keys to steer. Your jet builds momentum: climbs and hard turns bleed airspeed, while dives regain it. The instruments show actual simulated km/h and metres. G is load, V/S is climb rate, and AGL is clearance above the surface. Hold ${te(E.keys.brake)} to extend the airbrake. Below 195 km/h the wings begin losing lift; release the brake, level out and boost to recover. Sustained rolls also lose altitude. Hold ${te(E.keys.rollLeft)} / ${te(E.keys.rollRight)} to roll through 360°. Release to return smoothly to level flight; steering follows your bank and, in cockpit view, the screen rotates with the jet (FPV screen rotation in Flight settings; turn it off for a level camera). Follow the glowing green gates; each one earns 250 points and replenishes hull and boost.</p></div></div><div><span>02</span><div><h3>Own the engagement.</h3><p>Move the mouse to aim. Hold left click or Space to fire straight, converging cannon rounds. Aim at the target lead diamond; green sights indicate a nearby assisted shot. ${te(E.keys.missile)} launches a missile at your selected hostile. Each kill earns 500 points.</p></div></div><div><span>03</span><div><h3>Pick your pace.</h3><p>Hold Shift to engage afterburners. Watch your energy: empty tanks must recharge to 25%. Complete every displayed objective to win. Blue recon corridors require staying aligned at cruise speed until scanning completes; missed passes are replaced. Gold aircraft are marked aces. Terrain runs use lower gates. A fresh optional contract awards bonus points on victory. The time limit is a failure deadline, never a win condition. Press P or Escape to pause. Use Open Horizon for peaceful practice. Watch your clearance: hitting an island or the ocean destroys your aircraft. A collision with a hostile destroys both jets.</p></div></div></div><button class="secondary-button" id="manual-controls">${A("keys")} View & customize controls ${A("arrow")}</button><p class="modal-description"><a href="./credits.html" target="_blank" rel="noopener">Visual credits &amp; licenses</a></p>`,
   ),
     (g("#manual-controls").onclick = Xe));
 }
@@ -4883,7 +4988,7 @@ function ct() {
   (Ee(
     "REWARD HANGAR",
     "Your wings. Your style.",
-    `<p class="modal-description">Choose your airframe, then choose its paint. Aircraft selection is independent of paint rewards and keeps existing campaign balance.</p><h3 class="hangar-section">${Te === "space" ? "Spacecraft" : "Aircraft"}</h3><div class="vehicle-grid">${(Te === "space" ? SPACECRAFT : AIRCRAFT).map((v) => `<button data-vehicle="${v.id}" class="vehicle-card ${(Te === "space" ? E.spacecraft : E.aircraft) === v.id ? "selected" : ""}" aria-pressed="${(Te === "space" ? E.spacecraft : E.aircraft) === v.id}"><span class="vehicle-silhouette ${v.id}">${vehicleSilhouette(v.id)}</span><small>${v.role}</small><strong>${v.name}</strong><span>${v.detail}</span></button>`).join("")}</div><h3 class="hangar-section">Paint & rewards · 21 finishes</h3><p class="modal-description">Earn exclusive finishes by completing campaign milestones and reaching ranks. All skins are cosmetic. Unlocked rank rewards stay yours after a defeat.</p><div class="skin-grid">${W.map(
+    `<p class="modal-description">Choose your airframe, then choose its paint. Aircraft selection is independent of paint rewards and keeps existing campaign balance.</p><h3 class="hangar-section">${Te === "space" ? "Spacecraft" : "Aircraft"}</h3><div class="vehicle-grid">${(Te === "space" ? SPACECRAFT : AIRCRAFT).map((v) => `<button data-vehicle="${v.id}" class="vehicle-card ${(Te === "space" ? E.spacecraft : E.aircraft) === v.id ? "selected" : ""}" aria-pressed="${(Te === "space" ? E.spacecraft : E.aircraft) === v.id}"><span class="vehicle-silhouette ${v.id}">${vehicleSilhouette(v.id)}</span><small>${v.role}</small><strong>${v.name}</strong><span>${v.detail}</span></button>`).join("")}</div><h3 class="hangar-section">Paint & rewards · 32 finishes</h3><p class="modal-description">Earn exclusive finishes by completing campaign milestones and reaching ranks. All skins are cosmetic. Unlocked rank rewards stay yours after a defeat.</p><div class="skin-grid">${W.map(
       (e) => {
         const s = xe(i, e);
         return `<button data-finish="${e.id}" class="skin-card ${E.finish === e.id ? "selected" : ""} ${s ? "" : "locked"}" aria-pressed="${E.finish === e.id}" ${s ? "" : "disabled"}><span class="skin-preview" style="--swatch:${e.body};--accent:${e.accent}">${A("plane")}</span><strong>${e.name}</strong><small>${s ? (E.finish === e.id ? "EQUIPPED" : "UNLOCKED") : fa(e)}</small></button>`;
@@ -5467,7 +5572,7 @@ try {
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.1.0",
+      version: "3.5.0",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,
@@ -5478,6 +5583,7 @@ Object.defineProperty(window, "__SKYCHROME__", {
             ...f.contract,
             bonusAwarded: f.contractBonus,
             cannonKills: f.cannonKills,
+            missileKills: f.missileKills,
             boostGates: f.boostGates,
             missedGates: f.missedGates,
           }

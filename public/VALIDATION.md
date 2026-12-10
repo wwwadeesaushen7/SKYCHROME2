@@ -1,4 +1,23 @@
-# SKYCHROME v3.1.0 validation
+# SKYCHROME validation
+
+v3.5.0: see the v3.5.0 section in README.md; the automated test suite
+(`npm test`, 141 tests) covers multi-type tree placement on all four maps,
+Gerstner sea-wave bounds, 4K map textures, jet glitch regressions (flame
+pivot/taper, loft caps, transparent shadows, pattern-cache survival) and
+outward fuselage normals/airbrake hinges/planner spread, and FPV camera-roll math, on top of all earlier checks. Browser/screenshot
+tests were not run for v3.5.0 in the build environment (no Chromium), so
+shader and visual changes are code- and build-verified, not
+screenshot-verified; a real-GPU visual check is recommended.
+
+v3.4.0: see the v3.4.0 section in README.md; the automated test suite
+(`npm test`) covers the 4K airframe/ORM textures, 2K terrain and pattern
+skins, the 32 finishes and their unlocks, the F-31 Vandal and moving
+control surfaces on all six vehicles, and the spool/afterburner/flap/
+vapour flight model, on top of all v3.3.0/v3.2.0 checks. Browser/
+screenshot tests were not run for v3.4.0 in the build environment (no
+Chromium), so shader and visual changes are code- and build-verified, not
+screenshot-verified; a real-GPU visual check is recommended. The detailed
+record below is the v3.1.0 validation history.
 
 Validated on 10 November 2026 using Node.js 24.22.1, Vite 7.1.12 and Chromium
 with SwiftShader software rendering.

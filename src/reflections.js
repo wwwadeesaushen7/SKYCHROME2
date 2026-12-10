@@ -4,13 +4,14 @@ export class WaterReflection {
   constructor(owner) {
     this.owner = owner;
     this.camera = new T.PerspectiveCamera();
-    this.target = new T.WebGLRenderTarget(640, 384, { type: T.HalfFloatType });
-    this.target.depthTexture = new T.DepthTexture(640, 384);
-    this.output = new T.WebGLRenderTarget(640, 384, {
+    this.quality = "high";
+    this.target = new T.WebGLRenderTarget(1280, 768, { type: T.HalfFloatType });
+    this.target.depthTexture = new T.DepthTexture(1280, 768);
+    this.output = new T.WebGLRenderTarget(1280, 768, {
       type: T.HalfFloatType,
       depthBuffer: false,
     });
-    this.clouds = new T.WebGLRenderTarget(320, 192, {
+    this.clouds = new T.WebGLRenderTarget(640, 384, {
       type: T.HalfFloatType,
       depthBuffer: false,
     });
@@ -64,12 +65,24 @@ export class WaterReflection {
     m.needsUpdate = true;
     this.frame = 0;
   }
+  configure(quality) {
+    this.quality = quality;
+    const ultra = quality === "ultra";
+    const w = ultra ? 2560 : 1280,
+      h = ultra ? 1440 : 768;
+    if (this.target.width !== w) {
+      this.target.setSize(w, h);
+      this.output.setSize(w, h);
+      this.clouds.setSize(w / 2, h / 2);
+    }
+  }
   render(enabled, state = {}) {
     const o = this.owner;
     o.ocean.material.uniforms.reflectionStrength.value = enabled ? 1 : 0;
     this.cloudsActive = enabled;
     if (!enabled) return;
-    if (this.frame++ % 2) return;
+    if (this.quality !== "ultra" && this.frame++ % 2) return;
+    this.frame++;
     const src = o.camera,
       c = this.camera;
     c.copy(src);
@@ -79,7 +92,13 @@ export class WaterReflection {
     src.getWorldDirection(this.direction);
     this.look.copy(src.position).add(this.direction);
     this.look.y = -4 - this.look.y;
-    c.up.set(0, -1, 0);
+    // Mirror the source camera's world up across the water plane so the
+    // reflection stays aligned when the FPV camera rolls with the jet
+    // (v3.5.0). For a level camera this is exactly the old (0,-1,0).
+    this.up = this.up || new T.Vector3();
+    this.up.set(0, 1, 0).applyQuaternion(src.quaternion);
+    c.up.set(this.up.x, -this.up.y, this.up.z);
+    if (c.up.lengthSq() < 1e-6) c.up.set(0, -1, 0);
     c.lookAt(this.look);
     c.updateMatrixWorld();
     // Oblique near-plane clipping removes underwater geometry from the reflection.

@@ -4,6 +4,7 @@ import { Cockpit } from "./cockpit.js";
 import { CinematicRenderer } from "./cinematic.js";
 import { WaterReflection } from "./reflections.js";
 import { orbitalStation } from "./scenery.js";
+import { qualityPreset, isHighEndQuality } from "./graphics-quality.js";
 import {
   loadLighting,
   visualAssets,
@@ -33,7 +34,7 @@ export class UpgradeRenderer {
     this.shadowSun = new T.DirectionalLight(0xfff4d8, 1.8);
     this.shadowSun.castShadow = true;
     const shadow = this.shadowSun.shadow;
-    shadow.mapSize.set(2048, 2048);
+    shadow.mapSize.set(4096, 4096);
     shadow.camera.left = shadow.camera.bottom = -360;
     shadow.camera.right = shadow.camera.top = 360;
     shadow.camera.near = 1;
@@ -41,8 +42,8 @@ export class UpgradeRenderer {
     // Steep, smooth-shaded terrain needs enough separation at grazing sun
     // angles to avoid self-shadow stippling across individual triangles.
     shadow.bias = -0.00045;
-    shadow.normalBias = 0.8;
-    shadow.radius = 3;
+    shadow.normalBias = 0.18;
+    shadow.radius = 4;
     owner.scene.add(this.shadowSun, this.shadowSun.target);
     owner.sunLight.intensity = 1.1;
     owner.renderer.shadowMap.enabled = true;
@@ -68,7 +69,7 @@ export class UpgradeRenderer {
     // The hangar's key light now casts a real aircraft shadow onto its floor.
     const key = owner.hangar.scene.children.find((o) => o.isDirectionalLight);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(4096, 4096);
     Object.assign(key.shadow.camera, {
       left: -18,
       right: 18,
@@ -81,7 +82,7 @@ export class UpgradeRenderer {
     owner.hangar.scene.traverse((o) => {
       if (o.isMesh) o.receiveShadow = true;
     });
-    owner.hangar.scene.environmentIntensity = 0.65;
+    owner.hangar.scene.environmentIntensity = 0.9;
     const lights = owner.hangar.scene.children.filter(
       (o) => o.isDirectionalLight,
     );
@@ -120,9 +121,11 @@ export class UpgradeRenderer {
   configure(settings) {
     this.settings = settings;
     this.cinematic?.configure(settings);
+    this.reflection?.configure(settings.quality);
     const r = this.owner,
-      high = settings.quality === "high";
-    const segments = high ? 192 : settings.quality === "low" ? 48 : 128;
+      preset = qualityPreset(settings.quality),
+      high = isHighEndQuality(settings.quality);
+    const segments = preset.waterSegments;
     if (segments !== this.waterSegments) {
       r.ocean.geometry.dispose();
       r.ocean.geometry = new T.PlaneGeometry(16000, 16000, segments, segments);
@@ -130,9 +133,9 @@ export class UpgradeRenderer {
     }
     r.sky.material.uniforms.detail.value = settings.quality === "low" ? 0 : 1;
     this.planetClouds.visible = settings.quality !== "low";
-    this.stars.count = high ? 1400 : settings.quality === "low" ? 700 : 1100;
+    this.stars.count = preset.stars;
     r.renderer.shadowMap.enabled = settings.quality !== "low";
-    const size = high ? 4096 : 2048;
+    const size = preset.shadowSize || 2048;
     if (this.shadowSun.shadow.mapSize.x !== size) {
       this.shadowSun.shadow.mapSize.set(size, size);
       this.shadowSun.shadow.map?.dispose();
@@ -161,7 +164,8 @@ export class UpgradeRenderer {
       if (child !== r.hangar.gear) r.hangar.jet.remove(child);
     for (const child of jet.children) {
       const clone = child.clone();
-      if (["flame", "innerFlame"].includes(clone.name)) clone.visible = false;
+      if (["flame", "innerFlame", "vapour"].includes(clone.name))
+        clone.visible = false;
       r.hangar.jet.add(clone);
     }
     r.hangar.gear.visible = !["xwing", "tie"].includes(id);
@@ -169,6 +173,10 @@ export class UpgradeRenderer {
       ["flame", "innerFlame"].includes(o.name),
     );
     r.ailerons = jet.children.filter((o) => o.name === "aileron");
+    r.elevators = jet.children.filter((o) => o.name === "elevator");
+    r.rudders = jet.children.filter((o) => o.name === "rudder");
+    r.flaps = jet.children.filter((o) => o.name === "flap");
+    r.vapour = jet.children.filter((o) => o.name === "vapour");
     r.airbrake = jet.children.find((o) => o.name === "airbrake");
     disposeVehicle(old);
     this.cockpit.setVehicle(id);
@@ -190,6 +198,20 @@ export class UpgradeRenderer {
         this.textures,
       );
       enemy.visible = false;
+      // Cache moving surfaces for per-frame animation in update(); the
+      // enemy cycle walks AIRCRAFT, so the F-31 Vandal appears naturally.
+      enemy.userData.surfaces = {
+        ailerons: enemy.children.filter((o) => o.name === "aileron"),
+        elevators: enemy.children.filter((o) => o.name === "elevator"),
+        rudders: enemy.children.filter((o) => o.name === "rudder"),
+        flaps: enemy.children.filter((o) => o.name === "flap"),
+        airbrake: enemy.children.find((o) => o.name === "airbrake"),
+        flames: enemy.children.filter((o) =>
+          ["flame", "innerFlame"].includes(o.name),
+        ),
+        vapour: enemy.children.filter((o) => o.name === "vapour"),
+      };
+      enemy.userData.anim = null;
       this.enemyModels.push(enemy);
       r.scene.add(enemy);
     }
@@ -220,7 +242,7 @@ export class UpgradeRenderer {
     r.scene.fog.density = space ? 0 : this.fogDensity || 0.00075;
     this.shadowSun.intensity = space ? 2.2 : 2.0;
     r.hemisphere.intensity = space ? 0.12 : 0.35;
-    r.scene.environmentIntensity = space ? 0.12 : 0.3;
+    r.scene.environmentIntensity = space ? 0.18 : this.settings?.quality === "ultra" ? 0.5 : 0.38;
     if (!space && this.lighting?.outdoor)
       r.scene.environment = this.lighting.outdoor.texture;
     r.sunLight.intensity = space ? 1.8 : 0.2;
@@ -250,9 +272,9 @@ export class UpgradeRenderer {
         fog: false,
         toneMapped: false,
       }),
-      1400,
+      4000,
     );
-    for (let i = 0; i < 1400; i++) {
+    for (let i = 0; i < 4000; i++) {
       const theta = hash(i, 1) * Math.PI * 2,
         u = hash(i, 2) * 2 - 1,
         r = 2800;
@@ -261,7 +283,7 @@ export class UpgradeRenderer {
         u * r,
         Math.sqrt(1 - u * u) * Math.sin(theta) * r,
       );
-      dummy.scale.setScalar(0.6 + hash(i, 3) * 2.2);
+      dummy.scale.setScalar(0.45 + Math.pow(hash(i, 3), 2.2) * 2.6);
       dummy.updateMatrix();
       this.stars.setMatrixAt(i, dummy.matrix);
     }
@@ -270,11 +292,12 @@ export class UpgradeRenderer {
     const maps = planetTextures(2048, 1024);
     this.planetCloudOffset = { value: 0 };
     this.planet = new T.Mesh(
-      new T.SphereGeometry(850, 96, 64),
+      new T.SphereGeometry(850, 160, 112),
       new T.MeshStandardMaterial({
         map: maps.map,
         bumpMap: maps.bumpMap,
-        bumpScale: 5,
+        bumpScale: 7,
+        envMapIntensity: 0.55,
         roughnessMap: maps.roughnessMap,
         roughness: 1,
         metalness: 0.06,
@@ -304,14 +327,19 @@ export class UpgradeRenderer {
         "#include <emissivemap_fragment>",
         "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 1. - smoothstep(-.15,.12,dot(normalize(planetNormal),planetSun));",
       );
+      // Fresnel atmosphere rim + terminator warmth on the planet itself.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        "float planetFresnel=pow(1.-abs(dot(normalize(normal),normalize(vViewPosition))),3.);float planetDay=smoothstep(-.35,.45,dot(normalize(planetNormal),planetSun));outgoingLight+=vec3(.16,.38,.85)*planetFresnel*(.12+planetDay*.75);outgoingLight+=vec3(.5,.2,.06)*pow(1.-abs(dot(normalize(planetNormal),planetSun)),8.)*.35;\n#include <opaque_fragment>",
+      );
     };
     this.planet.material.customProgramCacheKey = () =>
-      "orbital-cloud-shadows-v3.1";
+      "orbital-cloud-shadows-v3.3";
     this.planet.position.set(1050, -280, -2500);
     this.planet.rotation.z = 0.28;
     this.spaceGroup.add(this.planet);
     this.planetClouds = new T.Mesh(
-      new T.SphereGeometry(857, 80, 56),
+      new T.SphereGeometry(857, 128, 88),
       new T.MeshStandardMaterial({
         map: maps.clouds,
         transparent: true,
@@ -324,7 +352,7 @@ export class UpgradeRenderer {
     this.planetClouds.rotation.z = 0.28;
     this.spaceGroup.add(this.planetClouds);
     const atmosphere = new T.Mesh(
-      new T.SphereGeometry(868, 64, 48),
+      new T.SphereGeometry(868, 112, 80),
       new T.ShaderMaterial({
         transparent: true,
         depthWrite: false,
@@ -339,7 +367,7 @@ export class UpgradeRenderer {
     atmosphere.position.copy(this.planet.position);
     this.spaceGroup.add(atmosphere);
     this.nebula = new T.Mesh(
-      new T.SphereGeometry(5000, 48, 24),
+      new T.SphereGeometry(5000, 80, 40),
       new T.MeshBasicMaterial({
         map: nebulaTexture(),
         side: T.BackSide,
@@ -350,7 +378,7 @@ export class UpgradeRenderer {
     );
     this.nebula.renderOrder = -10;
     this.spaceGroup.add(this.nebula);
-    const rockGeometry = new T.IcosahedronGeometry(1, 3),
+    const rockGeometry = new T.IcosahedronGeometry(1, 4),
       positions = rockGeometry.attributes.position;
     for (let j = 0; j < positions.count; j++) {
       // Hash coordinates, not vertex indices: coincident vertices must stay
@@ -377,18 +405,18 @@ export class UpgradeRenderer {
         color: 0x817b73,
         map: photographicTerrain("caldera").rock,
         normalMap: photographicTerrain("caldera").normal,
-        normalScale: new T.Vector2(0.65, 0.65),
+        normalScale: new T.Vector2(0.85, 0.85),
         roughnessMap: photographicTerrain("caldera").rough,
         roughness: 0.94,
       }),
-      90,
+      140,
     );
     this.rocks.frustumCulled = false;
     this.spaceGroup.add(this.rocks);
     this.dummy = dummy;
     // Very distant sun and orbital station are scenery outside the combat corridor.
     const sun = new T.Mesh(
-      new T.SphereGeometry(45, 16, 12),
+      new T.SphereGeometry(45, 40, 28),
       new T.MeshBasicMaterial({ color: 0xffe5bc, toneMapped: false }),
     );
     sun.position.set(-2400, 1500, 2600);
@@ -414,6 +442,7 @@ export class UpgradeRenderer {
       if (!e) return;
       model.position.set(e.x, e.y, e.z);
       model.rotation.set(e.pitch || 0, e.yaw ?? Math.PI, e.bank || 0);
+      this.animateEnemy(model, e, time);
     });
     this.shadowSun.position
       .copy(r.sunLight.position)
@@ -431,7 +460,7 @@ export class UpgradeRenderer {
       this.planet.rotation.y = time * 0.004;
       this.planetCloudOffset.value =
         (this.planetClouds.rotation.y - this.planet.rotation.y) / (Math.PI * 2);
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 140; i++) {
         this.dummy.position.set(
           (i % 2 ? -1 : 1) * (680 + hash(i, 4) * 1000),
           -200 + hash(i, 5) * 900,
@@ -445,6 +474,82 @@ export class UpgradeRenderer {
       this.rocks.instanceMatrix.needsUpdate = true;
     }
   }
+  // Animate an enemy model's control surfaces, flames and vapour from its
+  // attitude/velocity changes: rates are derived from the previous frame's
+  // bank/pitch/yaw/vz stored on the model, then smoothed so deflections
+  // look like real surface movement rather than frame-to-frame jitter.
+  animateEnemy(model, e, time) {
+    const surfaces = model.userData.surfaces;
+    if (!surfaces) return;
+    const bank = e.bank || 0,
+      pitch = e.pitch || 0,
+      yaw = e.yaw ?? Math.PI,
+      vz = Math.abs(e.vz || 0);
+    let anim = model.userData.anim;
+    if (!anim || anim.enemyId !== e.id) {
+      anim = model.userData.anim = {
+        enemyId: e.id,
+        time,
+        bank,
+        pitch,
+        yaw,
+        vz,
+        bankRate: 0,
+        pitchRate: 0,
+        yawRate: 0,
+        brake: 0,
+        flap: 0,
+      };
+    }
+    const dt = Math.min(0.1, Math.max(0.001, time - anim.time));
+    const blend = 1 - Math.exp(-8 * dt);
+    const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+    anim.bankRate += (wrap(bank - anim.bank) / dt - anim.bankRate) * blend;
+    anim.pitchRate += ((pitch - anim.pitch) / dt - anim.pitchRate) * blend;
+    anim.yawRate += (wrap(yaw - anim.yaw) / dt - anim.yawRate) * blend;
+    const closing = (vz - anim.vz) / dt;
+    anim.time = time;
+    anim.bank = bank;
+    anim.pitch = pitch;
+    anim.yaw = yaw;
+    anim.vz = vz;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    // Airbrake pops when the enemy is decelerating hard; flaps droop at
+    // low speed. Both travel slowly, like the real mechanisms.
+    anim.brake +=
+      (clamp(-closing / 60, 0, 1) - anim.brake) * (1 - Math.exp(-4 * dt));
+    anim.flap +=
+      (clamp((78 - vz) / 30, 0, 1) - anim.flap) * (1 - Math.exp(-1.8 * dt));
+    for (const m of surfaces.ailerons)
+      m.rotation.x =
+        (m.userData.side || 1) *
+          clamp(anim.bankRate * 0.35 + bank * 0.3, -0.55, 0.55) +
+        anim.flap * 0.18;
+    for (const m of surfaces.elevators)
+      m.rotation.x = clamp(-anim.pitchRate * 0.8 - pitch * 0.4, -0.6, 0.6);
+    for (const m of surfaces.rudders)
+      m.rotation.y = clamp(anim.yawRate * 0.6 - bank * 0.15, -0.5, 0.5);
+    for (const m of surfaces.flaps) m.rotation.x = anim.flap * 0.62;
+    if (surfaces.airbrake)
+      surfaces.airbrake.rotation.x = -anim.brake * 0.95;
+    // Flame length follows enemy speed with a flicker; vapour condenses
+    // over the wings in hard-banked turns.
+    const burner = clamp((vz - 85) / 80, 0, 1);
+    for (const m of surfaces.flames) {
+      m.scale.y =
+        (0.55 + burner * 2.1) * (1 + Math.sin(time * 53 + model.id) * 0.06);
+      m.material.opacity = 0.2 + burner * 0.45;
+    }
+    const vapour = clamp(
+      (Math.abs(bank) - 0.55) * 0.55 + Math.abs(anim.bankRate) * 0.06,
+      0,
+      0.42,
+    );
+    for (const m of surfaces.vapour) {
+      if (m.material) m.material.opacity = vapour;
+      m.visible = vapour > 0.01;
+    }
+  }
   draw(scene, camera, state, hangar = false) {
     if (!this.cinematic.enabled) this.reflection.render(false);
     this.cinematic.draw(scene, camera, {
@@ -454,7 +559,7 @@ export class UpgradeRenderer {
       distance: state.distance,
       beforeScene: () =>
         this.reflection.render(
-          !hangar && !this.space && this.settings.quality === "high",
+          !hangar && !this.space && isHighEndQuality(this.settings.quality),
           state,
         ),
     });

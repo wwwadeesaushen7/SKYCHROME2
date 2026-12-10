@@ -1,10 +1,13 @@
-# SKYCHROME v3.1.0
+# SKYCHROME v3.5.0
 
-Editable continuation of the v2.7.0 browser game, with three distinct aircraft,
+Editable continuation of the v2.7.0 browser game, with four distinct aircraft,
 independent paint selection, X-wing/TIE space combat, working first-person
 cockpits, and upgraded graphics.
 
 ## Downloads
+
+This repository is the editable v3.5.0 project. Previous v3.1.0 archives
+remain in the old repository:
 
 - [Download the ready-to-host v3.1.0 website ZIP](https://github.com/wwwadeesaushen7/SKYCHROME/raw/refs/heads/main/artifacts/SKYCHROME-v3.1.0-website.zip)
 - [Download the editable v3.1.0 source ZIP](https://github.com/wwwadeesaushen7/SKYCHROME/raw/refs/heads/main/artifacts/SKYCHROME-v3.1.0-source.zip)
@@ -54,6 +57,162 @@ are written to `test-results/`. The tests use software rendering; they do not
 certify performance on a physical gaming PC.
 
 ## New features
+
+### v3.5.0 — Real trees, living sea, sharper maps, jet fixes, rotating FPV
+
+From Adeesa's playtest feedback on v3.4.0:
+
+- **Trees:** islands now grow real multi-type forest — broadleaf, pine,
+  coastal palm and dry juniper depending on map and altitude — placed in
+  clustered woods with clearings, slope/treeline rules, varied size/lean/
+  tint, faceted foliage clusters with leaf speckle, branching tapered
+  trunks, wind sway and shadows. Detail budgets: Balanced 420, High 1400,
+  Ultra 2800 instances (was 160/384/768, and only Azure had trees before;
+  now every map has its own vegetation plus rocks).
+- **Sea with waves:** Gerstner-style geometric waves (long swell plus chop,
+  horizontal crest displacement, analytic slopes) with whitecap foam on
+  crests, dark troughs to turquoise sunlit crests, sun glitter and denser
+  water meshes (Ultra 640 segments). Shoreline surf now lifts and washes
+  with the swell. Gameplay water level is unchanged.
+- **Map textures:** procedural terrain surface maps are now 4096×4096 with
+  a 2048×2048 detail normal map, plus two extra micro-detail octaves in
+  the terrain shader faded by distance, so close ground reads photographic
+  instead of smooth. Generation is ~3.3 s per map, cached.
+- **Jet glitch fixes:** the fuselage loft was inside-out (inverted winding
+  and normals — culled near wall, hollow-shell shading, mirrored skins) on
+  five of six vehicles — now outward with cylindrical UVs so patterns wrap
+  continuously, plus capped nose/tail rings (visible holes before);
+  afterburner flame cones were reversed, scaled around their centre and
+  shared their material with nozzle cores (detach/flicker, dead opacity
+  animation) — now pivoted at the nozzle exit, tapering backward, with
+  their own animated material; wing extrusions were off-centre so spoilers,
+  stripes, slats and formation lights floated — now centred with details
+  re-seated; Kestrel nav lights/ailerons sat in empty air ahead of the
+  delta edge — moved to the real trailing edge; Spectre fins canted inward
+  — now outward with rudders/pod aligned; floating nose stripes, gun
+  muzzles, AoA vanes and beacons snapped to the fuselage; TIE window frame
+  and nav lights seated on the hull/panels; intake fans recessed behind
+  the lip; transparent canopy/glow parts cast solid shadows — now they
+  don't, with stable render order; airbrakes rotated around their centre
+  and clipped into the fuselage — now hinged at the front edge; disposing
+  a jet killed the cached pattern-skin texture — cache now survives
+  aircraft/paint switching; shadow normal bias tightened so jet
+  self-shadowing stops detaching.
+- **FPV screen rotation:** in cockpit view the screen now rolls, pitches
+  and yaws with the jet — bank or barrel-roll and the horizon rotates
+  around you, with the dash/HUD fixed to the pilot. On by default; toggle
+  "FPV screen rotation" in Flight settings for the old level camera.
+  Water reflections mirror the rolled camera so they stay aligned.
+
+### v3.4.0 — Realistic textures, pattern skins, new jet, living flight model
+
+Adeesa asked for textures that are far more realistic, new jet skins,
+realistic jets that also *work* realistically, and presentation as close to
+a latest-generation Unreal Engine game as this browser engine can get.
+Honest scope: this is still Three.js/WebGL — there is no Nanite, Lumen or
+hardware ray tracing — but every system below is pushed to the best
+approximation the vendored engine supports. Performance was explicitly not
+the priority; lower quality tiers remain for weaker devices.
+
+- **Textures:** procedural airframe albedo and normal maps are now
+  4096×4096 with multi-octave weathering, panel tone variation, double
+  rivet rows and screws, access hatches, stencils and warning markings,
+  rain/oil streaks, exhaust soot, clustered paint chips revealing primer
+  and bare metal, edge wear, brushed grain and carbon weave; a packed
+  2048×2048 ORM map (ambient occlusion / roughness / metalness, Unreal-style
+  channel packing) is derived from the same detail so the maps agree.
+  Procedural terrain surface maps are 2048×2048 with a derived detail
+  normal map, strata, cracks and vegetation/soil variation, blended with
+  the bundled photographic textures at multiple scales in the terrain
+  shader. All maps are seamless, mipmapped, 16× anisotropic, with correct
+  sRGB/linear handling. Generation is cached; the 4K airframe set takes a
+  few seconds on first load.
+- **New pattern skins (32 finishes total):** eight realistic liveries with
+  real procedural pattern textures — Air-superiority grey (level 8),
+  Desert storm camo (18), Arctic splinter (25), Naval strike (35),
+  Aggressor splinter (55), Stealth black (65), Polished aluminium (85) and
+  Tiger meet (95) — each 2048×2048 with camo/splinter/stripes plus panel
+  lines, markings, walkways and weathering baked in. Existing saves and
+  equipped paints remain valid.
+- **New jet:** the **F–31 Vandal**, a naval/carrier multirole fighter with
+  LERX chines, swept wings with fold hinges and slats, boxy twin intakes
+  with splitter plates, canted twin fins with ECM pods, centreline drop
+  tank and arrestor hook — selectable in the hangar, flown by enemies, and
+  supported by the cockpit. All six vehicles are denser and more detailed
+  (96-segment lofts, hinged control surfaces, vapour sheets, more
+  antennas/probes/lights/greebles; roughly 66k–129k vertices each).
+- **Jets work realistically:** ailerons, elevators, rudders, flaps and the
+  airbrake visibly deflect with input on the player and on enemy jets;
+  engines spool up and down with lag, the afterburner lights in stages only
+  once the core is spooled, induced drag rises with load factor, flaps
+  auto-deploy when slow or braking (and ease stall recovery), buffet builds
+  near the stall, and condensation vapour sheets form over the wings in
+  high-G manoeuvres. Camera FOV widens with speed and burner; shake follows
+  buffet/load and respects the reduced-motion setting. Controls and
+  balance thresholds are unchanged.
+- **Presentation:** Ultra pushes further (448-segment water, 2560×1440
+  planar reflections, 96-step cloud march budget, larger effects budget),
+  with upgraded sky/water/terrain shaders and post-processing detail.
+  Browser/screenshot tests could not run in the build environment (no
+  Chromium), so shader changes are code- and build-verified; a visual check
+  on a real GPU is recommended.
+
+### v3.3.0 — Ultra realism graphics
+
+Performance was explicitly not the priority for this release: everything is
+pushed toward realism, with a new **Ultra** graphics tier above High.
+
+- **Ultra tier:** 4K-class pixel budget (8.29 Mpx, DPR up to 3), 8192px sun
+  shadow map, 320-segment water mesh, full scenery detail, 64-step
+  volumetric cloud ray-march at full resolution, 1920×1152 planar water
+  reflections updated every frame, 8× MSAA HDR rendering and 16× anisotropic
+  filtering. Ultra is the default on capable hardware; Low/Balanced/High keep
+  their previous budgets and existing saved settings are preserved.
+- **Textures:** procedural airframe panel/normal/roughness maps are now
+  2048×2048 with finer rivets, stencil markings, chipped paint, exhaust soot
+  and brushed-metal grain; procedural terrain surface maps are 1024×1024;
+  the nebula is 2048×1024 and the volumetric cloud density volume is 96³.
+  Bundled photographic terrain/HDR assets are unchanged (no new downloads).
+- **Shaders:** terrain gains a fine detail-normal octave, cavity shading and
+  multi-scale photographic blending; water gains two extra ripple octaves,
+  subsurface sun scattering and richer foam; the sky gains Rayleigh-style
+  blue deepening, a warm aerosol horizon band, a two-lobe Mie sun aureole
+  and a second cirrus layer; clouds gain powder/forward scattering and
+  height-graded ambient; the planet gains a fresnel atmosphere rim,
+  terminator warmth, ocean depth colour and turquoise coastal shallows;
+  explosions use a 256px eroded smoke texture. Post-processing adds a wider
+  two-stage bloom, stronger contact shading and output dithering against
+  gradient banding.
+- **Aircraft:** all five vehicles (Spectre, Kestrel, Thunderbolt, X-wing,
+  TIE) are denser and more detailed — 64-segment fuselage lofts, physical
+  clearcoat paint, iridescent canopy glass with rails/HUD combiner, intake
+  lips with 26-blade fans and stator vanes, 18-petal heat-blued nozzles with
+  turbine faces and glowing cores, formation light strips, brighter
+  navigation/strobe/beacon lights, antennas, wing fences, actuator fairings
+  and per-aircraft detail (ventral strakes, armour cheeks, astromech and
+  greebles, dense TIE solar-cell grids). All 24 paints and aircraft/spacecraft
+  selection work as before; saves are unchanged.
+
+
+### v3.2.0 — Tempest Run, contracts, paints, touch and performance
+
+- **New content:** a fourth quick-flight mission, **Tempest Run** (ace hunt,
+  patrol and low precision stages, tighter gates, faster hostiles, any
+  theatre); two new optional bonus contracts — **Missile ace** (destroy
+  2 jets with missiles) and **Gate runner** (clear 8 gates); and three new
+  campaign paints — Jade tempest (level 15), Ultraviolet dusk (level 45)
+  and Crimson monarch (level 75), for 24 finishes in total. Existing saves,
+  profiles, accounts and music are unchanged.
+- **Mobile & touch:** 48px minimum touch targets on coarse pointers, larger
+  mission/theatre/skin cards, no tap-highlight flash, safe-area padding for
+  the flight HUD, and tighter landscape-phone objective layout.
+- **Performance:** the simulation tick no longer allocates filtered copies of
+  the enemy/bullet lists or fresh collision vectors per projectile —
+  arrays are compacted in place and scratch vectors are reused. Visual
+  quality settings are unchanged.
+- **Visuals:** Tempest Run mission artwork, glowing HUD/stage meters, a
+  clearer bonus-contract pill in flight, and visible keyboard focus rings.
+
 
 ### v3.1.0 terrain, atmosphere and combat detail
 

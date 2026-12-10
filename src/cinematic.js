@@ -16,11 +16,15 @@ void main(){vec3 c=texture2D(source,vUv).rgb*.227027;
 const composite =
   common +
   `
-uniform sampler2D bloom,depthMap,clouds;uniform float nearPlane,farPlane,exposure,bloomStrength,cloudEnabled,aoStrength;
+uniform sampler2D bloom,depthMap,clouds;uniform float nearPlane,farPlane,exposure,bloomStrength,cloudEnabled,aoStrength,detail;
 float viewDepth(vec2 uv){float z=texture2D(depthMap,uv).r;return nearPlane*farPlane/(farPlane-z*(farPlane-nearPlane));}
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 void main(){
- vec3 c=texture2D(source,vUv).rgb;float d=viewDepth(vUv);float occlusion=0.;
+ // Subtle radial chromatic edge, gated by detail (0 on low quality).
+ float caEdge=dot(vUv-.5,vUv-.5);
+ vec2 caOff=(vUv-.5)*caEdge*.0045*detail;
+ vec3 c=vec3(texture2D(source,vUv+caOff).r,texture2D(source,vUv).g,texture2D(source,vUv-caOff).b);
+ float d=viewDepth(vUv);float occlusion=0.;
  vec2 depthGradient=vec2(dFdx(d),dFdy(d));
  // Contact shading is local: far depth quantization must not stripe cliffs.
  // Compare with the receiver plane so an ordinary slope does not occlude itself.
@@ -30,11 +34,25 @@ void main(){
  c*=1.-occlusion*.055*aoStrength*(1.-smoothstep(35.,100.,d));
  vec4 cloud=texture2D(clouds,vUv)*cloudEnabled;c=mix(c,cloud.rgb,cloud.a);
  c+=texture2D(bloom,vUv).rgb*bloomStrength*(1.-cloud.a*.8);
+ // Unsharp mask from the HDR source cross, detail-gated and clamped so
+ // it crisps panel lines/terrain detail without haloing bright edges.
+ if(detail>.01){
+  vec3 blurCross=(texture2D(source,vUv+vec2(texel.x,0.)).rgb+texture2D(source,vUv-vec2(texel.x,0.)).rgb
+   +texture2D(source,vUv+vec2(0.,texel.y)).rgb+texture2D(source,vUv-vec2(0.,texel.y)).rgb)*.25;
+  vec3 sharpDelta=clamp(c-blurCross,vec3(-.35),vec3(.35));
+  c+=sharpDelta*(.16*detail);
+ }
  c=aces(c*exposure);
+ // Gentle local-contrast S-curve, detail-gated.
+ float scurveAmt=.1*detail;
+ c=mix(c,c*c*(3.-2.*c),scurveAmt);
  // Subtle photographic contrast and warm highlights/cool shadows, no blur over HUD.
- float l=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(l),c,1.035);
+ float l=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(l),c,1.035+detail*.025);
  c+=vec3(-.004,.001,.006)*(1.-l)+vec3(.006,.003,-.002)*l*l;
- float edge=dot(vUv-.5,vUv-.5);c*=1.-edge*.12;
+ float edge=dot(vUv-.5,vUv-.5);c*=1.-edge*(.12-detail*.045);
+ // Ordered dither breaks up sky/water gradient banding at 8-bit output.
+ float dither=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;
+ c+=dither*(1./255.)*(.6+detail);
  gl_FragColor=vec4(max(c,vec3(0.)),1.);
  #include <colorspace_fragment>
 }`;
@@ -58,10 +76,12 @@ void main(){vec4 ray4=invProjection*vec4(vUv*2.-1.,1.,1.);vec3 camRay=normalize(
  float dt=(end-start)/steps;float trans=1.;vec3 accum=vec3(0.);
  float jitter=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.54);
  float mu=dot(ray,sunDirection);float silver=.5775/pow(max(.08,1.4225-1.3*mu),1.5);
- for(int i=0;i<40;i++){if(float(i)>=steps||trans<.025)break;
+ for(int i=0;i<64;i++){if(float(i)>=steps||trans<.02)break;
   vec3 p=eye+ray*(start+(float(i)+jitter)*dt);float den=density(p);
   if(den>.002){float light=exp(-density(p+sunDirection*30.)*1.3-density(p+sunDirection*75.)*1.6-density(p+sunDirection*160.)*.9);
-   vec3 color=mix(vec3(.16,.21,.28),sunColor*(.95+silver*.14),light);
+   float powder=1.-exp(-den*2.4);
+   vec3 ambient=mix(vec3(.13,.18,.25),vec3(.34,.42,.52),clamp((p.y-330.)/370.,0.,1.));
+   vec3 color=mix(ambient,sunColor*(.95+silver*.22),light*powder);
    float fog=1.-exp(-length(p-eye)*.000055);color=mix(color,vec3(.39,.52,.64),fog*.5);
    float alpha=1.-exp(-den*dt*.022);accum+=trans*alpha*color;trans*=1.-alpha;}}
  float alpha=1.-trans;gl_FragColor=vec4(accum/max(alpha,.001),alpha);}`;
@@ -140,12 +160,21 @@ export class CinematicRenderer {
       bloomStrength: { value: 0.2 },
       cloudEnabled: { value: 0 },
       aoStrength: { value: 1 },
+      detail: { value: 0 },
     });
     this.configure(owner.settings);
   }
   configure(settings) {
     this.quality = settings.quality;
     this.enabled = this.supported && settings.quality !== "low";
+    // Ultra: 8x MSAA HDR target. Changing sample count needs the target
+    // reallocated, which dispose() + next render handles.
+    const samples =
+      settings.quality === "ultra" ? 8 : settings.quality === "low" ? 0 : 4;
+    if (this.target.samples !== samples) {
+      this.target.samples = samples;
+      this.target.dispose();
+    }
   }
   prepareMaterials(scene) {
     scene.traverse((o) => {
@@ -192,7 +221,7 @@ export class CinematicRenderer {
       { azure: 0.18, glacier: 0.52, canyon: 0.06, caldera: 0.48 }[
         this.owner.mapId
       ] ?? 0.18;
-    u.steps.value = inverse ? 20 : this.quality === "high" ? 40 : 24;
+    u.steps.value = inverse ? (this.quality === "ultra" ? 32 : 20) : this.quality === "ultra" ? 64 : this.quality === "high" ? 48 : 28;
     this.pass(this.cloud, target);
   }
   draw(
@@ -216,9 +245,10 @@ export class CinematicRenderer {
       this.target.setSize(w, h);
       this.bloomA.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
       this.bloomB.setSize(Math.max(1, w >> 2), Math.max(1, h >> 2));
+      const cloudScale = this.quality === "ultra" ? 1 : 0.5;
       this.cloudTarget.setSize(
-        Math.max(1, Math.ceil(w / 2)),
-        Math.max(1, Math.ceil(h / 2)),
+        Math.max(1, Math.ceil(w * cloudScale)),
+        Math.max(1, Math.ceil(h * cloudScale)),
       );
     }
     const previousAuto = this.renderer.info.autoReset;
@@ -250,13 +280,22 @@ export class CinematicRenderer {
       this.blur.uniforms.direction.value.set(0, 1);
       this.blur.uniforms.source.value = this.bloomB.texture;
       this.pass(this.blur, this.bloomA);
+      if (this.quality === "high" || this.quality === "ultra") {
+        this.blur.uniforms.direction.value.set(2.2, 0);
+        this.blur.uniforms.source.value = this.bloomA.texture;
+        this.pass(this.blur, this.bloomB);
+        this.blur.uniforms.direction.value.set(0, 2.2);
+        this.blur.uniforms.source.value = this.bloomB.texture;
+        this.pass(this.blur, this.bloomA);
+      }
       const u = this.composite.uniforms;
       u.nearPlane.value = camera.near;
       u.farPlane.value = camera.far;
       u.texel.value.set(1 / w, 1 / h);
       u.cloudEnabled.value = this.cloudsActive ? 1 : 0;
-      u.bloomStrength.value = space ? 0.28 : hangar ? 0.12 : 0.18;
-      u.aoStrength.value = hangar ? 1.2 : 1;
+      u.bloomStrength.value = (space ? 0.34 : hangar ? 0.15 : 0.22) * (this.quality === "ultra" ? 1.18 : 1);
+      u.aoStrength.value = (hangar ? 1.45 : 1.2) * (this.quality === "ultra" ? 1.3 : 1);
+      u.detail.value = this.quality === "ultra" ? 1 : this.quality === "high" ? 0.6 : 0.25;
       u.exposure.value = this.renderer.toneMappingExposure;
       this.pass(this.composite, null);
     } finally {

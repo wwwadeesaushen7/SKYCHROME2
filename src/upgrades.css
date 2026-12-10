@@ -161,3 +161,110 @@
     max-width: 70%;
   }
 }
+
+/* ---- v3.2.0: Tempest Run, mobile/touch and visual polish ---- */
+.thumb-tempest {
+  background: linear-gradient(145deg, #f2b879, #8e3b5e 58%, #34284f);
+}
+.thumb-tempest:before {
+  background: #2d2338;
+}
+.thumb-tempest:after {
+  background: #ffd9a0;
+  opacity: 0.55;
+}
+/* Clearer keyboard/touch focus without changing the art direction. */
+body button:focus-visible,
+body [tabindex]:focus-visible {
+  outline: 2px solid #b9ef8d;
+  outline-offset: 2px;
+}
+/* HUD meters and stage progress read better at a glance in flight. */
+body .hud-meter i {
+  background: linear-gradient(90deg, #7fd8a4, #d8ffb0);
+  box-shadow: 0 0 10px rgba(160, 255, 170, 0.45);
+}
+body .stage-progress-track i {
+  background: linear-gradient(90deg, #68edff, #b9ef8d);
+}
+body #contract-status:not(:empty) {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 209, 102, 0.55);
+  border-radius: 999px;
+  color: #ffe1a3;
+  background: rgba(40, 28, 8, 0.45);
+}
+/* Touch: no tap flash, no accidental text selection / callouts in flight,
+   and comfortable 48px minimum targets on coarse pointers. */
+body .flight-stage,
+body .touch-controls,
+body .mission-card,
+body .theatre-card,
+body .skin-card,
+body .vehicle-card {
+  -webkit-tap-highlight-color: transparent;
+}
+body .touch-controls button,
+body .flight-stage button {
+  touch-action: manipulation;
+}
+@media (pointer: coarse) {
+  body .touch-actions button,
+  body .view-buttons button,
+  body .flight-mode-tabs button {
+    min-width: 48px;
+    min-height: 48px;
+  }
+  body .mission-card,
+  body .theatre-card {
+    min-height: 56px;
+  }
+  body .skin-card,
+  body .vehicle-card {
+    min-height: 64px;
+  }
+}
+/* Keep HUD clear of notches / home indicators on phones. */
+body .flight-hud {
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  body .stage-objectives {
+    max-width: min(62vw, 420px);
+  }
+  body .hud-bottom {
+    bottom: max(8px, env(safe-area-inset-bottom));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body .mission-card,
+  body .theatre-card,
+  body .skin-card {
+    transition: border-color 0.18s ease, transform 0.18s ease;
+  }
+  body .mission-card:active,
+  body .theatre-card:active,
+  body .skin-card:active {
+    transform: scale(0.985);
+  }
+}
+
+/* v3.3.0: four graphics tiers including Ultra */
+.quality-options {
+  grid-template-columns: repeat(4, 1fr);
+}
+.quality-option[data-quality="ultra"] {
+  border-color: rgba(255, 196, 110, 0.55);
+  background: linear-gradient(160deg, #2a2118, #182a33 70%);
+}
+.quality-option[data-quality="ultra"].selected {
+  box-shadow: 0 0 0 1px rgba(255, 196, 110, 0.8), 0 10px 28px rgba(255, 170, 60, 0.18);
+}
+@media (max-width: 640px) {
+  .quality-options {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

@@ -18,6 +18,16 @@ function Fi() {
     windY: 0,
     verticalSpeed: 0,
     acceleration: 0,
+    // Realistic engine/control state (v3.4.0): core spool 0..1 (0.68 =
+    // military power, 1 = full burner core speed), afterburner staging
+    // 0..1, smoothed control-surface deflections, stall buffet amount,
+    // high-G condensation vapour amount and induced drag from load.
+    spool: 0.68,
+    afterburner: 0,
+    controls: { pitch: 0, roll: 0, yaw: 0, flap: 0 },
+    buffet: 0,
+    vapour: 0,
+    inducedDrag: 0,
   };
 }
 function Di(i, e, s = {}) {
@@ -45,15 +55,56 @@ function Di(i, e, s = {}) {
     l = Math.sin(t.roll),
     d = o * h - r * l,
     u = o * l + r * h;
-  ((n.airbrake = le(n.airbrake, s.brake ? 1 : 0, 4, e)),
-    (n.thrust = le(n.thrust, i.boosting ? 44 : 12.15, 3, e)));
+  n.airbrake = le(n.airbrake, s.brake ? 1 : 0, 4, e);
+  // Engine spool and afterburner staging: the core spools up slower than
+  // it spools down, the burner only lights once the core is near full
+  // speed and cuts almost instantly, and thrust lags toward its target
+  // (faster decay than rise). Military/burner thrust values are unchanged.
+  const spoolTarget = i.boosting ? 1 : 0.68;
+  n.spool = le(n.spool, spoolTarget, spoolTarget > n.spool ? 1.9 : 1.2, e);
+  n.afterburner = le(
+    n.afterburner,
+    i.boosting && n.spool > 0.82 ? 1 : 0,
+    i.boosting ? 2.6 : 6,
+    e,
+  );
+  const thrustTarget = 12.15 + n.afterburner * (44 - 12.15);
+  n.thrust = le(n.thrust, thrustTarget, thrustTarget > n.thrust ? 2.6 : 3.8, e);
+  // Smoothed control-surface deflections from the (roll-rotated) stick:
+  // pitch/roll follow the stick, yaw is the coordinated rudder input that
+  // counters adverse yaw, and flaps deploy automatically at low speed or
+  // with the airbrake, travelling slowly like real flap drives.
+  const ctl = n.controls;
+  ctl.pitch = le(ctl.pitch, u, 7, e);
+  ctl.roll = le(ctl.roll, re(d + c, -1, 1), 7, e);
+  ctl.yaw = le(ctl.yaw, re(-d * 0.35 - t.rollRate * 0.08, -1, 1), 5, e);
+  const flapTarget = Math.max(re((78 - i.speed) / 30, 0, 1), n.airbrake * 0.7);
+  ctl.flap = le(ctl.flap, flapTarget, 1.8, e);
   const p = Math.max(20, i.speed),
     v = 1.7 * (d * d + u * u) + Math.abs(t.rollRate) * 0.55;
+  // Induced drag grows with the square of excess load factor (previous
+  // tick's load), so sustained hard turns bleed speed like a real wing;
+  // deployed flaps add a little profile drag of their own.
+  n.inducedDrag = Math.min(7, 0.55 * Math.max(0, n.load - 1) ** 2);
   ((n.acceleration =
-    n.thrust - (0.0015 + n.airbrake * 0.0042) * p * p - v - (dt * t.vy) / p),
+    n.thrust -
+    (0.0015 + n.airbrake * 0.0042 + ctl.flap * 0.00035) * p * p -
+    v -
+    n.inducedDrag -
+    (dt * t.vy) / p),
     (i.speed = Math.max(25, i.speed + n.acceleration * e)));
-  const w = re((i.speed / Pi) ** 2, 0.25, 1.32),
-    y = re((Oi - i.speed) / 14, 0, 1);
+  // Control authority: dynamic-pressure scaling as before, slightly
+  // boosted by flap lift at low speed and stiffening a touch at very
+  // high speed; flaps also lower the stall onset speed, so recovery is
+  // never harder than before.
+  const w = re(
+      (i.speed / Pi) ** 2 *
+        (1 + ctl.flap * 0.08) *
+        (i.speed > 150 ? Math.max(0.82, 1 - (i.speed - 150) * 0.0012) : 1),
+      0.25,
+      1.32,
+    ),
+    y = re((Oi - ctl.flap * 4 - i.speed) / 14, 0, 1);
   n.stall = le(n.stall, y, 3, e);
   const m =
     { azure: 0.6, glacier: 1.35, canyon: 0.9, caldera: 1.1 }[i.mission.mapId] ||
@@ -84,6 +135,25 @@ function Di(i, e, s = {}) {
       e,
     )),
     (n.verticalSpeed = t.vy));
+  // Stall buffet builds as the wing approaches separation; condensation
+  // vapour appears under high load/AoA, scaled by a per-map humidity
+  // factor (humid azure coasts vapour readily, dry canyons barely).
+  n.buffet = le(n.buffet, re((n.stall - 0.05) / 0.5, 0, 1), 6, e);
+  const humidity =
+    { azure: 1, glacier: 0.55, canyon: 0.35, caldera: 0.7 }[i.mission.mapId] ||
+    0.6;
+  n.vapour = le(
+    n.vapour,
+    humidity *
+      re(
+        re((n.load - 1.35) / 1.3, 0, 1) + re((n.aoa - 0.09) / 0.14, 0, 1) * 0.5,
+        0,
+        1,
+      ) *
+      re(i.speed / 70, 0, 1),
+    4.5,
+    e,
+  );
   const L = -d * 0.65;
   return (
     (t.bank = le(t.bank, L, 5, e)),
@@ -265,6 +335,18 @@ const qi = (i) => (i <= 5 ? 1 : i <= 20 ? 2 : i <= 50 ? 3 : i <= 80 ? 4 : 5),
       description: "Clear 3 gates while boosting",
       bonus: 800,
     },
+    {
+      id: "missile",
+      name: "Missile ace",
+      description: "Destroy 2 jets with missiles",
+      bonus: 900,
+    },
+    {
+      id: "gates",
+      name: "Gate runner",
+      description: "Clear 8 gates in one sortie",
+      bonus: 700,
+    },
   ]);
 function Ki(i, e = Math.random) {
   const s = et.findIndex((t) => t.id === i);
@@ -275,15 +357,23 @@ function Ki(i, e = Math.random) {
   ];
 }
 function Vi(i) {
-  return i.contract
-    ? i.contract.id === "clean"
-      ? i.health >= 75
-      : i.contract.id === "cannon"
-        ? i.cannonKills >= 3
-        : i.contract.id === "precision"
-          ? i.missedGates === 0
-          : i.boostGates >= 3
-    : !1;
+  if (!i.contract) return !1;
+  switch (i.contract.id) {
+    case "clean":
+      return i.health >= 75;
+    case "cannon":
+      return i.cannonKills >= 3;
+    case "precision":
+      return i.missedGates === 0;
+    case "boost":
+      return i.boostGates >= 3;
+    case "missile":
+      return (i.missileKills || 0) >= 2;
+    case "gates":
+      return i.ringsCollected >= 8;
+    default:
+      return !1;
+  }
 }
 function Rt(i, e, s, t, n, o = 1) {
   const r = (e * s) / 90,
@@ -291,8 +381,26 @@ function Rt(i, e, s, t, n, o = 1) {
     c = Math.ceil((Math.max(r, a) + n * 8) / 60) * 60;
   return { expectedSeconds: c, duration: Math.ceil((c * 1.5 + 90) / 60) * 60 };
 }
-const ce = (i, e, s) => Math.max(e, Math.min(s, i)),
-  Yi = ["Interceptor", "Flanker", "Diver", "Sweeper"];
+const ce = (i, e, s) => Math.max(e, Math.min(s, i));
+// v3.2.0: compact arrays in place instead of allocating a filtered copy
+// every simulation tick (enemies, player bullets, hostile bullets).
+// Reused collision scratch vectors: the bullet/enemy loops run every tick,
+// so they must not allocate fresh {x,y,z} objects per projectile.
+const scratchA = { x: 0, y: 0, z: 0 },
+  scratchB = { x: 0, y: 0, z: 0 },
+  scratchC = { x: 0, y: 0, z: 0 },
+  collisionBoxA = Object.freeze({ x: 3, y: 3.5, z: 15 }),
+  collisionBoxB = Object.freeze({ x: 8, y: 2, z: 9 });
+function compactInPlace(list, keep) {
+  let write = 0;
+  for (let read = 0; read < list.length; read++) {
+    const item = list[read];
+    if (keep(item)) list[write++] = item;
+  }
+  list.length = write;
+  return list;
+}
+const Yi = ["Interceptor", "Flanker", "Diver", "Sweeper"];
 function Wi(i, e = 0) {
   const { player: s, mission: t } = i,
     n = i.id++,
@@ -438,6 +546,7 @@ function Zi(i, e, s = 450) {
 const Ji = 3,
   gs = Lt(16, 12, 2, 2),
   vs = Lt(27, 18, 3, 0),
+  tempestStages = Lt(24, 16, 3, 3),
   as = [
     {
       id: "azure",
@@ -475,6 +584,30 @@ const Ji = 3,
       fireInterval: 1.5,
       enemyDamage: 15,
       enemyAccuracy: 0.5,
+      palette: "sunset",
+    },
+    {
+      id: "tempest",
+      name: "Tempest Run",
+      region: "EMBER CALDERA",
+      type: "Ace hunt, patrol & terrain run",
+      description:
+        "New in v3.2.0: three hard stages against a marked ace, a forward patrol and a low precision route. Tighter gates and faster hostiles — pick any theatre below.",
+      rings: 16,
+      kills: tempestStages.reduce((i, e) => i + e.kills, 0),
+      stages: tempestStages,
+      gateSpacing: 800,
+      gateRadius: 11,
+      routeSpread: 52,
+      ...Rt(20, 16, 800, 5.5, 3),
+      difficulty: "ELITE",
+      enemyHP: 24,
+      enemyInterval: 5.5,
+      squadSize: 1,
+      enemyAgility: 1.25,
+      fireInterval: 1.35,
+      enemyDamage: 16,
+      enemyAccuracy: 0.58,
       palette: "sunset",
     },
     {
@@ -632,6 +765,7 @@ class ea {
       (this.contract = null),
       (this.contractBonus = 0),
       (this.cannonKills = 0),
+      (this.missileKills = 0),
       (this.boostGates = 0),
       (this.missedGates = 0),
       (this.rings = Array.from({ length: 6 }, (t, n) => ({
@@ -967,11 +1101,12 @@ class ea {
             }
           } else (this.missedGates++, this.emit("missedRing"));
         }
-        a.z > 65 &&
-          ((a.z =
-            Math.min(...this.rings.map((h) => h.z)) -
-            (this.mission.gateSpacing || 300)),
-          this.placeGate(a));
+        if (a.z > 65) {
+          let furthest = Infinity;
+          for (const h of this.rings) furthest = Math.min(furthest, h.z);
+          a.z = furthest - (this.mission.gateSpacing || 300);
+          this.placeGate(a);
+        }
       }
       if (
         ((this.spawnTimer -= e),
@@ -995,7 +1130,10 @@ class ea {
       }
       for (const a of this.enemies) {
         if (
-          ((a.previous = { x: a.x, y: a.y, z: a.z }),
+          ((a.previous ??= { x: 0, y: 0, z: 0 }),
+          (a.previous.x = a.x),
+          (a.previous.y = a.y),
+          (a.previous.z = a.z),
           a.ai
             ? Xi(a, this, e)
             : ((a.z += (this.speed + 13) * e),
@@ -1024,34 +1162,39 @@ class ea {
           }),
             this.emit("enemyShoot", { x: a.x, y: a.y, z: a.z }));
         }
-        const c = {
-            x: a.previous.x - n.x,
-            y: a.previous.y - n.y,
-            z: a.previous.z,
-          },
-          h = { x: a.x - t.x, y: a.y - t.y, z: a.z },
+        const c = scratchA,
+          h = scratchB;
+        ((c.x = a.previous.x - n.x),
+          (c.y = a.previous.y - n.y),
+          (c.z = a.previous.z),
+          (h.x = a.x - t.x),
+          (h.y = a.y - t.y),
+          (h.z = a.z));
+        const
           l = t.bank + (t.roll || 0),
           d = a.ai
             ? a.bank
             : Math.sin(this.time * (a.frequency || 1) + a.phase) * 0.25,
           u = 1 + Math.abs(Math.sin(l)) * 6.8 + Math.abs(Math.sin(d)) * 6.8,
           p = Math.abs(Math.cos(l)) * 6.8 + Math.abs(Math.cos(d)) * 6.8;
+        ((scratchC.x = p), (scratchC.y = u), (scratchC.z = 4.5));
         if (
-          Ot(c, h, { x: 3, y: 3.5, z: 15 }) ||
-          Ot(c, h, { x: p, y: u, z: 4.5 }) ||
-          Ot(c, h, { x: 8, y: 2, z: 9 })
+          Ot(c, h, collisionBoxA) ||
+          Ot(c, h, scratchC) ||
+          Ot(c, h, collisionBoxB)
         ) {
           ((a.dead = !0),
             (a.hp = 0),
             this.emit("explosion", { x: a.x, y: a.y, z: a.z }),
-            (this.enemies = this.enemies.filter((v) => !v.dead)),
+            compactInPlace(this.enemies, (v) => !v.dead),
             this.crash("Mid-air collision"));
           return;
         }
       }
       for (const a of this.bullets) {
         if (a.life <= 0) continue;
-        const c = { x: a.x, y: a.y, z: a.z };
+        const c = scratchA;
+        ((c.x = a.x), (c.y = a.y), (c.z = a.z));
         if (a.missile) {
           const d = this.enemies.find((u) => u.id === a.target && !u.dead);
           if (d) {
@@ -1073,9 +1216,15 @@ class ea {
         for (const d of this.enemies)
           if (!d.dead) {
             const u = d.previous || d,
-              p = { x: c.x - u.x, y: c.y - u.y, z: c.z - u.z },
-              v = { x: a.x - d.x, y: a.y - d.y, z: a.z - d.z },
-              w = ys(p, v, a.missile ? 7 : 3.5);
+              p = scratchB,
+              v = scratchC;
+            ((p.x = c.x - u.x),
+              (p.y = c.y - u.y),
+              (p.z = c.z - u.z),
+              (v.x = a.x - d.x),
+              (v.y = a.y - d.y),
+              (v.z = a.z - d.z));
+            const w = ys(p, v, a.missile ? 7 : 3.5);
             w < h && ((h = w), (l = d));
           }
         if (h <= 1)
@@ -1091,7 +1240,7 @@ class ea {
                 maxHP: d.maxHP,
               }),
               d.hp <= 0
-                ? (a.missile || this.cannonKills++, this.destroy(d))
+                ? (a.missile ? this.missileKills++ : this.cannonKills++, this.destroy(d))
                 : _i(d, this.time));
           } else
             this.emit("surfaceHit", {
@@ -1102,30 +1251,36 @@ class ea {
       }
       for (const a of this.hostileBullets) {
         if (a.life <= 0) continue;
-        const c = { x: a.x, y: a.y, z: a.z };
+        const c = scratchA;
+        ((c.x = a.x), (c.y = a.y), (c.z = a.z));
         ((a.x += a.vx * e),
           (a.y += a.vy * e),
           (a.z += (a.vz + this.speed) * e),
           (a.life -= e));
-        const h = ys(
-            { x: c.x - n.x, y: c.y - n.y, z: c.z },
-            { x: a.x - t.x, y: a.y - t.y, z: a.z },
-            2.8,
-          ),
+        ((scratchB.x = c.x - n.x),
+          (scratchB.y = c.y - n.y),
+          (scratchB.z = c.z),
+          (scratchC.x = a.x - t.x),
+          (scratchC.y = a.y - t.y),
+          (scratchC.z = a.z));
+        const h = ys(scratchB, scratchC, 2.8),
           l = ps(c, a, o, this.distance, this.mission.mapId);
         h <= 1 && h < l
           ? (this.damage(this.mission.enemyDamage || 12), (a.life = 0))
           : l <= 1 && (a.life = 0);
       }
-      ((this.enemies = this.enemies.filter(
+      (compactInPlace(
+        this.enemies,
         (a) => !a.dead && !a.escaped && a.z < 80,
-      )),
-        (this.bullets = this.bullets.filter(
+      ),
+        compactInPlace(
+          this.bullets,
           (a) => a.life > 0 && a.z > -1100 && a.z < 60,
-        )),
-        (this.hostileBullets = this.hostileBullets.filter(
+        ),
+        compactInPlace(
+          this.hostileBullets,
           (a) => a.life > 0 && a.z < 60,
-        )),
+        ),
         this.checkObjectives(),
         this.mission.duration &&
           this.time >= this.mission.duration &&

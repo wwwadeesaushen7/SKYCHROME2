@@ -27,7 +27,7 @@ export class CombatEffects {
     this.particles = [];
     this.blasts = [];
     this.space = false;
-    const size = 128,
+    const size = 256,
       data = new Uint8Array(size * size * 4);
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
@@ -51,11 +51,11 @@ export class CombatEffects {
     this.texture.minFilter = this.texture.magFilter = T.LinearFilter;
     this.texture.needsUpdate = true;
     this.mesh = this.batch(
-      128,
+      256,
       `uniform sampler2D smoke;${display}
 varying vec2 vUv;varying vec3 vTint;varying float vAlpha;
-void main(){vec4 n=texture2D(smoke,vUv);float a=n.a*vAlpha;if(a<.006)discard;
-gl_FragColor=vec4(displayColor(vTint*(.72+n.r*.45)),a);}`,
+void main(){vec4 n=texture2D(smoke,vUv);float erode=n.r*.62+n.g*.38;float a=smoothstep(.08,.72,n.a*erode*1.7)*vAlpha;if(a<.006)discard;
+vec3 hot=vTint*(.55+erode*.85);gl_FragColor=vec4(displayColor(hot),a);}`,
       { smoke: { value: this.texture } },
     );
     this.shockwaves = this.batch(
@@ -93,8 +93,8 @@ if(a<.003)discard;gl_FragColor=vec4(displayColor(vTint),a);}`,
     return mesh;
   }
   burst(x, y, z, quality, player = false) {
-    const budget = quality === "high" ? 128 : quality === "low" ? 32 : 80;
-    const count = quality === "low" ? 10 : 22;
+    const budget = quality === "ultra" ? 512 : quality === "high" ? 128 : quality === "low" ? 32 : 80;
+    const count = quality === "low" ? 10 : quality === "ultra" ? 48 : quality === "high" ? 28 : 22;
     if (player)
       this.particles.length = Math.min(this.particles.length, budget - count);
     if (this.blasts.length === 8) this.blasts.shift();
@@ -116,7 +116,7 @@ if(a<.003)discard;gl_FragColor=vec4(displayColor(vTint),a);}`,
         size: 3 + Math.random() * 3,
         angle: a,
         spin: Math.random() - 0.5,
-        fire: i < 9,
+        fire: i < Math.ceil(count * 0.42),
         space: this.space,
       });
     }

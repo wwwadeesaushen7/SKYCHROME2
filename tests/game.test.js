@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { decodeRadiance } from "../src/visual-assets.js";
-import { groundGeometry, orbitalStation } from "../src/scenery.js";
+import { groundGeometry, orbitalStation, treeGeometry, rockGeometry, planDetailPlacements, TREE_KINDS } from "../src/scenery.js";
 import { cloudVolumeData, volumeNoise } from "../src/cloud-volume.js";
 import { airframeTextures } from "../src/airframe-textures.js";
+import { skinPatternTexture, SKIN_PATTERN_SIZE, SKIN_PATTERN_TYPES } from "../src/skin-patterns.js";
 import { CombatEffects, blastEnvelope } from "../src/combat-effects.js";
-import { Et, Fs, ee, ue, Gi } from "../src/simulation.js";
+import { Et, Fs, ee, ue, Gi, et as contracts, Vi as contractMet } from "../src/simulation.js";
 import * as T from "../src/three.js";
 import {
   ea as Simulation,
@@ -34,11 +35,18 @@ import {
   createVehicle,
   disposeVehicle,
 } from "../src/fleet.js";
-import { instrumentTelemetry } from "../src/cockpit.js";
+import { instrumentTelemetry, fpvCameraPose } from "../src/cockpit.js";
 import { normalizeKeys } from "../src/controls.js";
 import { enemyFiringSolution } from "../src/enemy-aim.js";
 import { cannonSamples } from "../src/cannon-audio.js";
-import { planetTextures } from "../src/materials.js";
+import { planetTextures, surfaceTextures, nebulaTexture, SEA_WAVES, seaWaveHeight } from "../src/materials.js";
+import {
+  GRAPHICS_QUALITY,
+  QUALITY_ORDER,
+  normalizeQuality,
+  defaultQuality,
+  qualityAtLeast,
+} from "../src/graphics-quality.js";
 
 test("terrain collision matches the rendered triangle grid and wraps continuously", () => {
   for (const map of ["azure", "glacier", "canyon", "caldera"]) {
@@ -113,9 +121,13 @@ test("cloud volume is periodic in all three dimensions and contains useful densi
 });
 test("airframe material maps have consistent dimensions, roughness and normalized normals", () => {
   const textures = airframeTextures();
-  for (const t of Object.values(textures)) {
-    assert.equal(t.image.width, 1024);
-    assert.equal(t.image.data.length, 1024 * 1024 * 4);
+  assert.equal(textures.panels.image.width, 4096);
+  assert.equal(textures.panelNormal.image.width, 4096);
+  assert.equal(textures.orm.image.width, 2048);
+  assert.equal(textures.paintRoughness, textures.orm);
+  for (const t of [textures.panels, textures.panelNormal, textures.orm]) {
+    assert.equal(t.image.data.length, t.image.width * t.image.width * 4);
+    assert.equal(t.anisotropy, 16);
     assert.equal(t.generateMipmaps, true);
   }
   const n = textures.panelNormal.image.data;
@@ -366,8 +378,8 @@ for (const mission of campaign)
     assert.equal(recordFlight(result.profile, flight).duplicate, true);
   });
 
-test("all existing paint rewards and rank thresholds survive source reconstruction", () => {
-  assert.equal(paints.length, 21);
+test("all paint rewards (24 through v3.2.0 + 8 pattern skins in v3.4.0) and rank thresholds survive", () => {
+  assert.equal(paints.length, 32);
   assert.equal(campaign.length, 100);
   assert.equal(ranks.length, 8);
   const p = newProfile();
@@ -375,7 +387,7 @@ test("all existing paint rewards and rank thresholds survive source reconstructi
   for (let i = 1; i <= 100; i++)
     p.levels[i] = { stars: 3, score: 100, time: 60 };
   p.peakRankPoints = 7000;
-  assert.equal(paints.filter((s) => unlockedPaint(p, s)).length, 21);
+  assert.equal(paints.filter((s) => unlockedPaint(p, s)).length, 32);
 });
 test("ranked victory, defeat and retained peak rank", () => {
   let p = newProfile();
@@ -544,7 +556,7 @@ test("V camera migration resolves old bindings without duplicate keys", () => {
   const remapped = normalizeKeys({ ...keys, camera: "KeyC" }, 3);
   assert.equal(remapped.camera, "KeyC");
 });
-test("five distinct vehicle meshes, independent paint materials and moving surfaces", () => {
+test("six distinct vehicle meshes, independent paint materials and moving surfaces", () => {
   const signatures = new Set();
   for (const info of [...AIRCRAFT, ...SPACECRAFT]) {
     const model = createVehicle(info.id, {
@@ -566,5 +578,348 @@ test("five distinct vehicle meshes, independent paint materials and moving surfa
     assert.ok(model.getObjectByName("innerFlame"));
     disposeVehicle(model);
   }
-  assert.equal(signatures.size, 5);
+  assert.equal(signatures.size, 6);
+});
+
+test("v3.2.0 Tempest Run quick mission is playable and staged", () => {
+  const tempest = quickMissions.find((m) => m.id === "tempest");
+  assert.ok(tempest, "Tempest Run is in the quick mission list");
+  assert.equal(quickMissions.length, 4);
+  assert.equal(tempest.stages.length, 3);
+  assert.equal(tempest.kills, tempest.stages.reduce((a, s) => a + s.kills, 0));
+  assert.equal(tempest.rings, tempest.stages.reduce((a, s) => a + s.rings, 0));
+  assert.ok(tempest.duration > 0 && tempest.gateRadius < 12.8);
+  const sim = new Simulation({ ...tempest, mapId: "caldera" }, 42);
+  sim.start();
+  for (let i = 0; i < 120 && sim.status === "playing"; i++)
+    sim.update(1 / 60, { x: 0.2, y: 0.1 });
+  assert.ok(sim.time > 0 && Number.isFinite(sim.player.x));
+});
+
+test("v3.2.0 contracts: Missile ace and Gate runner", () => {
+  assert.equal(contracts.length, 6);
+  const byId = Object.fromEntries(contracts.map((c) => [c.id, c]));
+  assert.ok(byId.missile && byId.gates);
+  assert.equal(contractMet({ contract: byId.missile, missileKills: 1 }), false);
+  assert.equal(contractMet({ contract: byId.missile, missileKills: 2 }), true);
+  assert.equal(contractMet({ contract: byId.gates, ringsCollected: 7 }), false);
+  assert.equal(contractMet({ contract: byId.gates, ringsCollected: 8 }), true);
+  // Existing contracts keep their exact thresholds.
+  assert.equal(contractMet({ contract: byId.boost, boostGates: 3, missileKills: 0, ringsCollected: 0 }), true);
+  assert.equal(contractMet({ contract: byId.clean, health: 74 }), false);
+  assert.equal(contractMet({ contract: null }), false);
+});
+
+test("v3.2.0 new paints unlock at levels 15, 45 and 75", () => {
+  const p = newProfile();
+  const fresh = Object.fromEntries(
+    ["jade", "ultraviolet", "monarch"].map((id) => [id, paints.find((s) => s.id === id)]),
+  );
+  for (const paint of Object.values(fresh)) {
+    assert.ok(paint);
+    assert.equal(unlockedPaint(p, paint), false);
+  }
+  for (let i = 1; i <= 75; i++) p.levels[i] = { stars: 1, score: 1, time: 60 };
+  for (const paint of Object.values(fresh))
+    assert.equal(unlockedPaint(p, paint), true);
+  // Old equipped paints remain valid in a v3.1.0-era save.
+  const old = validateProfile({ ...newProfile(), equipped: "copper" });
+  assert.equal(old.equipped, "copper");
+});
+
+test("v3.2.0 simulation compacts entity lists in place", () => {
+  const mission = quickMissions.find((m) => m.id === "azure");
+  const sim = new Simulation({ ...mission, mapId: "azure" }, 7);
+  sim.start();
+  const enemies = sim.enemies, bullets = sim.bullets, hostile = sim.hostileBullets;
+  sim.bullets.push({ id: 9999, x: 0, y: 40, z: -100, vx: 0, vy: 0, vz: -10, life: 0 });
+  for (let i = 0; i < 30; i++) sim.update(1 / 60, { fire: i % 5 === 0 });
+  assert.equal(sim.enemies, enemies);
+  assert.equal(sim.bullets, bullets);
+  assert.equal(sim.hostileBullets, hostile);
+  assert.ok(!sim.bullets.some((b) => b.id === 9999), "dead bullet removed");
+});
+
+test("v3.3.0 Ultra graphics tier is the realism-first top preset", () => {
+  assert.deepEqual(QUALITY_ORDER, ["low", "balanced", "high", "ultra"]);
+  const ultra = GRAPHICS_QUALITY.ultra;
+  assert.ok(ultra.pixels >= 8294400 && ultra.dpr >= 3);
+  assert.equal(ultra.shadowSize, 8192);
+  assert.ok(ultra.waterSegments >= 448 && ultra.cloudSteps >= 96);
+  assert.ok(ultra.reflectionWidth >= 2560 && ultra.msaaSamples >= 8);
+  // Existing tiers keep their previous budgets (saved settings unchanged).
+  assert.equal(GRAPHICS_QUALITY.high.pixels, 3840000);
+  assert.equal(GRAPHICS_QUALITY.balanced.pixels, 1440000);
+  assert.equal(GRAPHICS_QUALITY.low.pixels, 480000);
+  // Saved values validate; junk falls back without breaking settings.
+  for (const q of QUALITY_ORDER) assert.equal(normalizeQuality(q), q);
+  assert.equal(normalizeQuality("potato", "high"), "high");
+  assert.equal(normalizeQuality(undefined), "balanced");
+  assert.ok(qualityAtLeast("ultra", "high"));
+  assert.ok(!qualityAtLeast("balanced", "high"));
+  // Fresh-install defaults: Ultra on capable hardware, Low on tiny devices.
+  assert.equal(defaultQuality({ deviceMemory: 16, hardwareConcurrency: 12 }), "ultra");
+  assert.equal(defaultQuality({}), "ultra");
+  assert.equal(defaultQuality({ deviceMemory: 2, hardwareConcurrency: 8 }), "low");
+  assert.equal(defaultQuality({ deviceMemory: 8, hardwareConcurrency: 4 }), "balanced");
+});
+
+test("v3.3.0 procedural texture resolutions are raised", () => {
+  const surface = surfaceTextures("azure");
+  assert.equal(surface.ground.image.width, 4096);
+  assert.ok(surface.detailNormal.image.width >= 1024);
+  assert.equal(surface.ground.anisotropy, 16);
+  const nebula = nebulaTexture();
+  assert.equal(nebula.image.width, 2048);
+  assert.equal(nebula.image.height, 1024);
+  assert.equal(cloudVolumeData().length, 96 ** 3 * 4);
+});
+
+test("v3.3.0 every vehicle has denser, more realistic detail", () => {
+  const textures = airframeTextures();
+  for (const info of [...AIRCRAFT, ...SPACECRAFT]) {
+    const model = createVehicle(info.id, { body: "#aabbcc", accent: "#dd7744" }, textures);
+    let vertices = 0, meshes = 0;
+    model.traverse((o) => {
+      if (o.geometry) {
+        vertices += o.geometry.attributes.position.count;
+        meshes++;
+      }
+    });
+    // v3.2 models were a few thousand vertices; v3.3 detail (64-segment
+    // lofts, fan/nozzle/canopy/light detail) must stay well above that.
+    assert.ok(vertices > 9000, `${info.id} vertices ${vertices}`);
+    assert.ok(meshes >= 4, `${info.id} meshes ${meshes}`);
+    const metal = model.userData.metal;
+    assert.ok(metal.clearcoat >= 0.7 && metal.envMapIntensity >= 1.3);
+    assert.equal(metal.normalMap, textures.panelNormal);
+    disposeVehicle(model);
+  }
+});
+
+test("v3.3.0 Ultra combat effects budget exceeds High", () => {
+  const scene = new T.Scene();
+  const fx = new CombatEffects(scene);
+  for (let i = 0; i < 30; i++) fx.burst(i, 40, -20, "ultra");
+  assert.equal(fx.particles.length, 512);
+  fx.reset();
+  for (let i = 0; i < 20; i++) fx.burst(i, 40, -20, "high");
+  assert.equal(fx.particles.length, 128);
+});
+
+test("v3.4.0 realistic pattern skins: 32 finishes, unlocks, old saves", () => {
+  assert.equal(paints.length, 32);
+  const fresh = paints.filter((s) => s.pattern);
+  assert.equal(fresh.length, 8);
+  assert.deepEqual(
+    fresh.map((s) => s.pattern.type).sort(),
+    [...SKIN_PATTERN_TYPES].sort(),
+  );
+  const p = newProfile();
+  for (const paint of fresh) assert.equal(unlockedPaint(p, paint), false);
+  for (let i = 1; i <= 95; i++) p.levels[i] = { stars: 1, score: 1, time: 60 };
+  for (const paint of fresh) assert.equal(unlockedPaint(p, paint), true);
+  // A pre-v3.4 save with an old equipped paint still validates, and a
+  // newly unlocked pattern skin can be equipped and re-validated.
+  assert.equal(validateProfile({ ...newProfile(), equipped: "copper" }).equipped, "copper");
+  const equipped = validateProfile({ ...p, equipped: "tiger-meet" });
+  assert.equal(equipped.equipped, "tiger-meet");
+  // Pattern textures are real 2K camo/marking maps, cached per skin.
+  for (const id of ["superiority", "aggressor", "tiger-meet"]) {
+    const paint = paints.find((s) => s.id === id);
+    const tex = skinPatternTexture(paint);
+    assert.equal(tex.image.width, SKIN_PATTERN_SIZE);
+    assert.equal(tex.anisotropy, 16);
+    assert.equal(skinPatternTexture(paint), tex, "cached");
+    const colours = new Set();
+    for (let i = 0; i < tex.image.data.length; i += 4096)
+      colours.add(tex.image.data[i] << 16 | tex.image.data[i + 1] << 8 | tex.image.data[i + 2]);
+    assert.ok(colours.size > 8, `${id} has real pattern variation`);
+  }
+  assert.equal(skinPatternTexture({ id: "plain", body: "#888888" }), null);
+});
+
+test("v3.4.0 F-31 Vandal is a selectable realistic jet with moving surfaces", () => {
+  assert.equal(AIRCRAFT.length, 4);
+  const vandal = AIRCRAFT.find((v) => v.id === "vandal");
+  assert.ok(vandal && vandal.number === "06");
+  const textures = airframeTextures();
+  const paint = paints.find((s) => s.id === "naval-strike");
+  const model = createVehicle("vandal", paint, textures);
+  assert.equal(model.userData.vehicleId, "vandal");
+  // Pattern livery: map carries the colours, material colour stays white.
+  assert.equal(model.userData.metal.map, skinPatternTexture(paint));
+  assert.equal(model.userData.metal.color.getHexString(), "ffffff");
+  assert.equal(model.userData.metal.aoMap, textures.orm);
+  assert.equal(model.userData.metal.metalnessMap, textures.orm);
+  for (const name of ["aileron", "elevator", "rudder", "flap", "airbrake", "vapour", "innerFlame"])
+    assert.ok(model.getObjectByName(name), `vandal has ${name}`);
+  let vertices = 0;
+  model.traverse((o) => { if (o.geometry) vertices += o.geometry.attributes.position.count; });
+  assert.ok(vertices > 60000, `vandal vertices ${vertices}`);
+  disposeVehicle(model);
+  // Every vehicle exposes the full surface set for animation.
+  for (const info of [...AIRCRAFT, ...SPACECRAFT]) {
+    const m = createVehicle(info.id, { body: "#aabbcc", accent: "#dd7744" }, textures);
+    for (const name of ["aileron", "elevator", "rudder", "flap", "airbrake"])
+      assert.ok(m.getObjectByName(name), `${info.id} has ${name}`);
+    disposeVehicle(m);
+  }
+});
+
+test("v3.4.0 flight model: spool, afterburner staging, controls, vapour", () => {
+  const mission = quickMissions.find((m) => m.id === "azure");
+  const sim = new Simulation({ ...mission, mapId: "azure" }, 11);
+  sim.start();
+  assert.ok(sim.flight.spool > 0 && sim.flight.afterburner === 0);
+  assert.deepEqual(Object.keys(sim.flight.controls).sort(), ["flap", "pitch", "roll", "yaw"]);
+  // Afterburner stages in only after the core spools up.
+  for (let i = 0; i < 15; i++) sim.update(1 / 60, { boost: true });
+  const earlyBurner = sim.flight.afterburner;
+  for (let i = 0; i < 75; i++) sim.update(1 / 60, { boost: true });
+  assert.ok(sim.flight.afterburner > earlyBurner && sim.flight.afterburner > 0.5);
+  assert.ok(sim.flight.spool > 0.9 && sim.speed > 90);
+  // Cutting boost spools down and the burner cuts fast.
+  for (let i = 0; i < 60; i++) sim.update(1 / 60, {});
+  assert.ok(sim.flight.afterburner < 0.2);
+  // Control deflections follow stick input; flaps deploy when slow/braking.
+  const sim2 = new Simulation({ ...mission, mapId: "azure" }, 12);
+  sim2.start();
+  for (let i = 0; i < 90; i++) sim2.update(1 / 60, { x: 1, y: 1, brake: true });
+  assert.ok(Math.abs(sim2.flight.controls.roll) > 0.3);
+  assert.ok(sim2.flight.controls.flap > 0.3, `flap ${sim2.flight.controls.flap}`);
+  assert.ok(sim2.flight.vapour >= 0 && sim2.flight.buffet >= 0);
+  assert.ok(Number.isFinite(sim2.flight.inducedDrag));
+});
+
+
+test("v3.5.0 trees: multi-type forest placement on every map", () => {
+  for (const kind of TREE_KINDS) {
+    const g = treeGeometry(kind);
+    g.computeBoundingBox();
+    assert.ok(g.attributes.position.count > 1000, `${kind} vertices`);
+    assert.ok(Math.abs(g.boundingBox.min.y) < 0.1, `${kind} base at ground`);
+    assert.ok(g.boundingBox.max.y > 1.8, `${kind} height`);
+    g.dispose();
+  }
+  assert.ok(rockGeometry().attributes.position.count > 100);
+  for (const mapId of ["azure", "glacier", "canyon", "caldera"]) {
+    const placements = planDetailPlacements(mapId, Et(mapId), Fs);
+    const trees = placements.filter((p) => p.kind !== "rock");
+    assert.ok(placements.length > 1400, `${mapId} detail ${placements.length}`);
+    assert.ok(trees.length > 900, `${mapId} trees ${trees.length}`);
+    for (const p of placements) {
+      assert.ok(Number.isFinite(p.x + p.y + p.z + p.size));
+      assert.ok(p.y >= 3.5 && p.y <= 155, `${mapId} placement height ${p.y}`);
+      if (p.kind !== "rock") assert.ok(p.y <= 132, `${mapId} treeline`);
+    }
+  }
+  const azureKinds = new Set(planDetailPlacements("azure", Et("azure"), Fs).map((p) => p.kind));
+  assert.ok(azureKinds.has("broadleaf") && azureKinds.has("palm") && azureKinds.has("pine"));
+});
+
+test("v3.5.0 sea: Gerstner wave bounds and map texture resolution", () => {
+  assert.equal(SEA_WAVES.length, 4);
+  const maxAmp = SEA_WAVES.reduce((a, w) => a + w.amplitude, 0);
+  assert.ok(maxAmp > 0.9 && maxAmp < 1.4, `total amplitude ${maxAmp}`);
+  let sampled = 0;
+  for (let x = 0; x < 2400; x += 29)
+    for (let z = 0; z < 2400; z += 31)
+      sampled = Math.max(sampled, Math.abs(seaWaveHeight(x, z, 2.5)));
+  assert.ok(sampled > 0.6 && sampled <= maxAmp + 1e-9, `sampled crest ${sampled}`);
+  // Waves actually move over time and average near the gameplay water level.
+  assert.notEqual(seaWaveHeight(100, 200, 0), seaWaveHeight(100, 200, 5));
+  const surface = surfaceTextures("canyon");
+  assert.equal(surface.size, 4096);
+  assert.equal(surface.detailNormal.image.width, 2048);
+});
+
+test("v3.5.0 jet glitch regressions: flame pivot, caps, shadows, pattern cache", () => {
+  const patternPaint = paints.find((p) => p.pattern);
+  assert.ok(patternPaint, "a pattern paint exists");
+  for (const info of [...AIRCRAFT, ...SPACECRAFT]) {
+    const model = createVehicle(info.id, patternPaint, null);
+    // Flame cones pivot at the nozzle exit and taper backward (+z):
+    // geometry base sits at local y=0, tip at y=+length before rotation.
+    for (const flame of model.children.filter((o) => o.name === "innerFlame")) {
+      flame.geometry.computeBoundingBox();
+      const bb = flame.geometry.boundingBox;
+      assert.ok(Math.abs(bb.min.y) < 0.01, `${info.id} flame base pivot ${bb.min.y}`);
+      assert.ok(bb.max.y > 1, `${info.id} flame length`);
+      assert.equal(flame.renderOrder, 6);
+    }
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.material.transparent) assert.equal(o.castShadow, false, `${info.id} transparent shadow`);
+      for (const v of o.geometry.attributes.position.array)
+        assert.ok(Number.isFinite(v), `${info.id} finite geometry`);
+    });
+    // Disposal must not kill the cached pattern texture for the next jet.
+    const mapBefore = model.userData.metal.map;
+    disposeVehicle(model);
+    const again = createVehicle(info.id, patternPaint, null);
+    assert.equal(again.userData.metal.map, mapBefore, `${info.id} pattern cache survives`);
+    disposeVehicle(again);
+  }
+});
+
+test("v3.5.0 FPV screen rotates with the jet", () => {
+  const level = { x: 10, y: 50, bank: 0, pitch: 0, roll: 0, yaw: 0 };
+  const pose = fpvCameraPose(level);
+  assert.deepEqual(pose.position, { x: 10, y: 51.8, z: -6 });
+  assert.deepEqual(pose.rotation, { x: 0, y: 0, z: 0 });
+  // Full roll: horizon inverted, eye mirrored below the airframe centre.
+  const inverted = fpvCameraPose({ ...level, roll: Math.PI });
+  assert.ok(Math.abs(inverted.rotation.z - Math.PI) < 1e-9);
+  assert.ok(Math.abs(inverted.position.y - 48.2) < 1e-9, `inverted eye ${inverted.position.y}`);
+  // Bank alone (steering) rolls the screen; pitch/yaw pass through.
+  const banked = fpvCameraPose({ ...level, bank: -0.6, pitch: 0.2, yaw: 0.05 });
+  assert.equal(banked.rotation.z, -0.6);
+  assert.equal(banked.rotation.x, 0.2);
+  assert.equal(banked.rotation.y, 0.05);
+  // Toggle off = exact legacy level pose for any attitude.
+  const legacy = fpvCameraPose({ ...level, bank: 1, roll: 2, pitch: 0.4 }, { enabled: false });
+  assert.deepEqual(legacy.position, { x: 10, y: 51.8, z: -6 });
+  assert.equal(legacy.rotation, null);
+});
+
+
+test("v3.5.0 jet glitch regressions: outward fuselage normals, airbrake hinge, planner spread", () => {
+  for (const info of [...AIRCRAFT, ...SPACECRAFT]) {
+    const model = createVehicle(info.id, { body: "#8899aa", accent: "#cc6644" }, null);
+    // Fuselage loft normals must point outward (inside-out loft shipped in
+    // v3.4: near wall culled, hollow-shell shading). Sample merged-mesh
+    // vertices near the centreline ellipse and check radial agreement.
+    let outward = 0, sampled = 0;
+    model.traverse((o) => {
+      if (!o.isMesh || o.name) return;
+      const pos = o.geometry.attributes.position, nor = o.geometry.attributes.normal, uv = o.geometry.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const r = Math.hypot(x, y);
+        if (r < 0.3 || r > 1.45) continue;
+        // Identify loft vertices by their cylindrical UVs (u = angle/2pi*4
+        // in 1/24 steps, v = z*0.15); planar-projected details differ.
+        if (Math.abs(uv.getY(i) - z * 0.15) > 1e-4) continue;
+        const u = uv.getX(i);
+        if (u < 0 || u > 4.01 || Math.abs(u * 24 - Math.round(u * 24)) > 1e-3) continue;
+        sampled++;
+        if ((nor.getX(i) * x + nor.getY(i) * y) / r > 0.25) outward++;
+      }
+    });
+    if (info.id !== "tie") {
+      assert.ok(sampled > 1000, `${info.id} loft samples ${sampled}`);
+      assert.ok(outward / sampled > 0.95, `${info.id} outward normals ${outward}/${sampled}`);
+    }
+    const brake = model.getObjectByName("airbrake");
+    if (brake?.geometry) {
+      brake.geometry.computeBoundingBox();
+      assert.ok(Math.abs(brake.geometry.boundingBox.min.z) < 0.02, `${info.id} airbrake hinge at front edge`);
+    }
+    disposeVehicle(model);
+  }
+  // Planner interleaves islands so truncated quality budgets spread evenly.
+  const placements = planDetailPlacements("azure", Et("azure"), Fs);
+  const first420 = new Set(placements.slice(0, 420).map((p) => p.islandId));
+  assert.ok(first420.size >= 14, `balanced budget islands covered ${first420.size}`);
 });

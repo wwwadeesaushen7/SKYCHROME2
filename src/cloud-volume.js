@@ -55,7 +55,7 @@ function worley(x, y, z, cells) {
       }
   return 1 - Math.min(1, Math.sqrt(nearest));
 }
-export function cloudVolumeData(size = 64) {
+export function cloudVolumeData(size = 96) {
   const data = new Uint8Array(size ** 3 * 4);
   for (let z = 0; z < size; z++)
     for (let y = 0; y < size; y++)
@@ -76,7 +76,7 @@ export function cloudVolumeData(size = 64) {
   return data;
 }
 export function cloudVolume() {
-  const texture = new T.Data3DTexture(cloudVolumeData(), 64, 64, 64);
+  const texture = new T.Data3DTexture(cloudVolumeData(), 96, 96, 96);
   texture.wrapS = texture.wrapT = texture.wrapR = T.RepeatWrapping;
   texture.minFilter = texture.magFilter = T.LinearFilter;
   texture.needsUpdate = true;

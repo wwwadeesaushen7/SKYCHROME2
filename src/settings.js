@@ -30,3 +30,14 @@ export function sanitizeSettings(saved, defaults) {
       : { ...defaults.keys };
   return out;
 }
+
+// Cross-tab: overlay only fields this tab changed since its last persist
+// onto the newest stored settings, so a stale tab's slider tick cannot
+// revert another tab's quality tier or key bindings.
+export function mergeSettings(baseline, current, stored) {
+  const out = { ...stored };
+  for (const key of new Set([...Object.keys(current), ...Object.keys(baseline)]))
+    if (JSON.stringify(current[key]) !== JSON.stringify(baseline[key]))
+      out[key] = current[key];
+  return out;
+}

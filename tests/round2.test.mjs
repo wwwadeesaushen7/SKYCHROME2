@@ -83,7 +83,7 @@ test("texture limits only clamp below device maximum", () => {
 test("audio settings/races, dither order and idempotent patches", async () => {
   const [game, cin, ref, visual] = await Promise.all(["game.js", "cinematic.js", "reflections.js", "visual-assets.js"].map(read));
   const audio = game.slice(game.indexOf("function ZAudio()"), game.indexOf("function Z(persistSettings"));
-  assert.ok(audio.includes('Ks("skychrome-settings", E)') && audio.includes("q.set(E)"));
+  assert.ok(audio.includes('saveSettingsMerged()') && audio.includes("q.set(E)"));
   assert.ok(!/applySettings|resize|Qs\(\)|keys-summary/.test(audio));
   assert.ok(game.includes("Da(q, E, ZAudio, ne)"));
   assert.ok(game.includes("Z(false)"));

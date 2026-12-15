@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.11.3 — Round 4 (deep audit fixes)
+
+- Ranked lease is acquired and null-checked before the fullscreen await, so
+  a second tab cannot launch/earn RP during the transition. A failed
+  profile persist is no longer reverted by refresh/export; backup export
+  refreshes idle tabs. Cross-tab settings merge only fields changed since
+  this tab's last persist. Cloud flush also compares the raw stored profile,
+  so another tab's progress during an RPC stays dirty.
+- Instanced trees/rocks wrap worldPosition as well as projection (correct
+  received shadows); endless-flight worldDistance is reduced modulo 3900
+  in double precision. Glacier sparkle no longer wraps Uint8 to near-black.
+  Heading tapes use absolute 10-degree ticks, so labels show at every
+  heading. High/Ultra water glitter hash is footprint-antialiased
+  (Low/Balanced mathematically unchanged). City window normal bevels use
+  correct single-axis recess signs.
+- Controls rerender cancels a live remap; camera buttons get aria-pressed
+  and the actual remapped key label.
+- Build refuses unsafe output directories and no longer swallows copy
+  errors; local server fixes sibling-prefix traversal, file check and text
+  MIME; check parses real shim exports, non-empty assets, scripts and
+  version agreement; HTTP smoke uses an ephemeral port and fetches exact
+  referenced assets. Node floor declared (>=20.11).
+- Deliberately not done: SPA/Netlify 200 rewrite (no client router; it
+  would break relative assets and mask 404s), direct sub-4096 airframe/skin
+  synthesis (not output-equivalent), flight G/handling, enemy bounds,
+  bloom/cloud/reflection strengths, screenshot layout, hybrid touch.
+  No GPU/browser/play/ear verification.
+
 ## 3.11.2 — Round 3 (session ownership and race fixes)
 
 - Ranked session ownership: a random per-page lease (90 s expiry, 5 s

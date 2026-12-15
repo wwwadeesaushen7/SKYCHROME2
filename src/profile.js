@@ -657,6 +657,7 @@ class Ga {
     this.readFailed = !!e.readFailed;
     this.corruptRaw = e.corruptRaw || null;
     this.error = e.error || "";
+    this.persistFailed = false;
   }
   preserveCorrupt(e = this.owner, s = this.corruptRaw) {
     if (!s) return;
@@ -672,12 +673,14 @@ class Ga {
       return (
         this.storage.setItem(this.key(), JSON.stringify(this.profile)),
         (this.error = ""),
+        (this.persistFailed = false),
         !0
       );
     } catch {
       return (
         (this.error =
           "Browser storage is full or blocked. Export a backup to keep your progress."),
+        (this.persistFailed = true),
         !1
       );
     }
@@ -685,7 +688,7 @@ class Ga {
   // Re-read before mutating so an idle tab cannot overwrite another
   // tab's newer progress with its whole stale in-memory profile.
   refresh() {
-    if (this.readFailed) return;
+    if (this.readFailed || this.persistFailed) return;
     let raw = null;
     try {
       raw = this.storage.getItem(this.key());
@@ -855,6 +858,7 @@ class Ga {
     return s;
   }
   export() {
+    this.refresh();
     return JSON.stringify(
       {
         game: "SKYCHROME",

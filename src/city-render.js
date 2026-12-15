@@ -137,13 +137,13 @@ function facadeTextures(style, band) {
           const h = cellH * 0.58;
           if (kind === "normal") {
             // Recessed window: bevel shading around the frame.
-            ctx.fillStyle = "#6666e8";
+            ctx.fillStyle = "#8066f2";
             ctx.fillRect(x - 3, y - 3, w + 6, 5);
-            ctx.fillStyle = "#9a9aff";
+            ctx.fillStyle = "#809af2";
             ctx.fillRect(x - 3, y + h - 2, w + 6, 5);
-            ctx.fillStyle = "#7070f2";
+            ctx.fillStyle = "#8f80f2";
             ctx.fillRect(x - 3, y, 5, h);
-            ctx.fillStyle = "#8f8fff";
+            ctx.fillStyle = "#7180f2";
             ctx.fillRect(x + w - 2, y, 5, h);
           } else {
             // Glass is smooth (dark = low roughness), frames rougher.

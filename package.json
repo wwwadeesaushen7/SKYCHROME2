@@ -1,6 +1,6 @@
 {
   "name": "skychrome",
-  "version": "3.11.2",
+  "version": "3.11.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "esbuild": "0.25.5"
+  },
+  "engines": {
+    "node": ">=20.11"
   }
 }

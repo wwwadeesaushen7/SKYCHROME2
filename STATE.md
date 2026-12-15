@@ -2,8 +2,8 @@
 
 ## Exact checkpoint
 
-- **v3.11.2 Round 3**, local tested checkpoint made 2026-12-15 from v3.11.1
-  Round 2 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
+- **v3.11.3 Round 4**, local tested checkpoint made 2026-12-15 from v3.11.2
+  Round 3 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
   originals were not modified. No optimisation downgrade was made.
 - Changes: see `CHANGELOG.md`. Tests and limits: see `VALIDATION.md`.
 - **Not GPU/browser/play/ear verified** (headless Chrome WebGL policy block in
@@ -48,8 +48,9 @@ the exact supplied vendored chunk.
    `pointer:coarse`.
 6. Full renderer disposal/recreation
    (currently unreachable; calling dispose alone would be fake support);
-   airframe/skin still synthesise 4096 CPU arrays before fitting uploads on
-   sub-4096 devices; nested-route HTML bootstrap needs a server rewrite.
+   airframe/skin still synthesise 4096 CPU arrays (direct sub-4096 synthesis
+   proven not output-equivalent; streaming only if device memory evidence
+   requires it). No SPA rewrite: the game has no client router.
 7. Then, if GPU evidence is clean: cockpit/effects detail, sky/horizon and
    city material refinement, always High/Ultra-first with Low/Balanced intact.
 

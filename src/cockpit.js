@@ -61,6 +61,12 @@ export function headLookFor(player, { reduceMotion = false, load = 1 } = {}) {
   };
 }
 
+export function headingTicks(heading, range) {
+  const first = Math.ceil((heading - range) / 10) * 10, ticks = [];
+  for (let a = first; a <= heading + range; a += 10)
+    ticks.push({ heading: ((a % 360) + 360) % 360, offset: a - heading });
+  return ticks;
+}
 export function instrumentTelemetry(state) {
   return {
     speed: Math.round(state.speed * 3.6),
@@ -602,9 +608,8 @@ export class Cockpit {
     c.fillStyle = cyan;
     c.font = "15px monospace";
     c.textAlign = "center";
-    for (let deg = -60; deg <= 60; deg += 10) {
-      const heading = ((d.heading + deg) % 360 + 360) % 360;
-      const x = 512 + deg * 3.4;
+    for (const { heading, offset } of headingTicks(d.heading, 60)) {
+      const x = 512 + offset * 3.4;
       c.beginPath();
       c.moveTo(x, 38);
       c.lineTo(x, heading % 30 === 0 ? 26 : 32);
@@ -695,9 +700,8 @@ export class Cockpit {
     h.rect(146, 44, 220, 26);
     h.clip();
     h.font = "14px monospace";
-    for (let deg = -40; deg <= 40; deg += 10) {
-      const heading = ((d.heading + deg) % 360 + 360) % 360;
-      const x = 256 + deg * 2.6;
+    for (const { heading, offset } of headingTicks(d.heading, 40)) {
+      const x = 256 + offset * 2.6;
       h.beginPath();
       h.moveTo(x, 66);
       h.lineTo(x, heading % 30 === 0 ? 54 : 60);

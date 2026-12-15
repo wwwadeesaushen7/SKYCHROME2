@@ -47,7 +47,7 @@ import {
 } from "./gl-init.js";
 import { assetUrl } from "./asset-url.js";
 import { setMaxTextureSize } from "./texture-limits.js";
-import { sanitizeSettings } from "./settings.js";
+import { sanitizeSettings, mergeSettings } from "./settings.js";
 import "./upgrades.css";
 import {
   ShaderChunk as fi, mergeGeometries as Pe, WebGLRenderer as mi,
@@ -807,13 +807,25 @@ function ya(i, e) {
         transformed.x += sin(swayPhase) * swayAmt;
         transformed.z += cos(swayPhase * 0.83) * swayAmt * 0.6;`,
       );
-    shader.vertexShader = shader.vertexShader.replace(
-      "#include <project_vertex>",
-      fi.project_vertex.replace(
-        "mvPosition = instanceMatrix * mvPosition;",
-        `mvPosition = instanceMatrix * mvPosition;mvPosition.z+=mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.;`,
-      ),
-    );
+    const wrap = `mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.`;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <project_vertex>",
+        fi.project_vertex.replace(
+          "mvPosition = instanceMatrix * mvPosition;",
+          `mvPosition = instanceMatrix * mvPosition;mvPosition.z+=${wrap};`,
+        ),
+      )
+      // Received shadows/env use worldPosition, which Three recomputes
+      // unwrapped; apply the identical wrap or trees/rocks sample
+      // shadows at their island-local position.
+      .replace(
+        "#include <worldpos_vertex>",
+        fi.worldpos_vertex.replace(
+          "worldPosition = modelMatrix * worldPosition;",
+          `worldPosition.z+=${wrap};worldPosition = modelMatrix * worldPosition;`,
+        ),
+      );
   };
   for (const kind of kinds) {
     const share = rules
@@ -1908,7 +1920,7 @@ class Ma {
       h = this.dummy;
     ((this.lastPlayerX = a.x),
       (this.lastPlayerY = a.y),
-      (this.worldDistance.value = c),
+      (this.worldDistance.value = ((c % ae) + ae) % ae),
       (this.ocean.material.uniforms.time.value = e.time),
       (this.ocean.material.uniforms.distance.value = c),
       (this.ocean.position.z = this.camera.position.z - 3e3),
@@ -3575,7 +3587,8 @@ class Ha {
     if (Number.isFinite(meta.revision)) this.revision = meta.revision;
     const e = this.user.id,
       s = this.epoch,
-      t = JSON.stringify(this.store.profile);
+      t = JSON.stringify(this.store.profile),
+      rawSnapshot = this.store.storage.getItem(this.store.key());
     ((this.saving = !0), this.emit("saving"));
     try {
       const { data: n, error: o } = await this.client.rpc(
@@ -3603,7 +3616,9 @@ class Ha {
         throw o;
       }
       this.revision = Number(n);
-      const r = JSON.stringify(this.store.profile) !== t;
+      const r =
+        JSON.stringify(this.store.profile) !== t ||
+        this.store.storage.getItem(this.store.key()) !== rawSnapshot;
       (this.saveMeta(r),
         this.emit(r ? "pending" : "synced"),
         r && this.schedule());
@@ -4553,6 +4568,16 @@ let ot = P.profile.history,
   R,
   q = new Oa();
 E.finish = P.profile.equipped;
+let settingsBaseline = JSON.parse(JSON.stringify(E));
+function saveSettingsMerged() {
+  const stored = sanitizeSettings(qs("skychrome-settings", {}), Za);
+  Object.assign(E, mergeSettings(settingsBaseline, E, stored));
+  E.keys = qa(E.keys, E.controlsVersion);
+  E.controlsVersion = 3;
+  E.timeOfDay = normalizeTimeOfDay(E.timeOfDay);
+  Ks("skychrome-settings", E);
+  settingsBaseline = JSON.parse(JSON.stringify(E));
+}
 let Gt = null,
   Ie = Ye(qs("skychrome-map", "azure")).id,
   Te = "campaign",
@@ -4610,7 +4635,7 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.2</span></div></section>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.3</span></div></section>
   <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
@@ -4689,13 +4714,13 @@ const cs = Xa({
 // Audio-only path: volume sliders must not reapply renderer settings
 // (applySettings resizes and reassigns the drawing buffer every tick).
 function ZAudio() {
-  Ks("skychrome-settings", E);
+  saveSettingsMerged();
   q.set(E);
 }
 function Z(persistSettings = true) {
   updateVehicleUI();
   (cs.update(x, P.profile),
-    persistSettings && Ks("skychrome-settings", E),
+    persistSettings && saveSettingsMerged(),
     q.set(E),
     R?.applySettings(E),
     Qa(),
@@ -4890,6 +4915,12 @@ async function es() {
     ne("A ranked sortie is already active in another tab.");
     return;
   }
+  $t = js();
+  Qt = !1;
+  if (x.mode === "ranked" && P.beginRanked($t) === null) {
+    ne("A ranked sortie is already active in another tab.");
+    return;
+  }
   ((Nt = !0), (We = !0), q.init());
   const i = await ti();
   ((We = !1),
@@ -4899,9 +4930,6 @@ async function es() {
     (rt = 0),
     (H.active = !1),
     (H.fire = !1),
-    ($t = js()),
-    (Qt = !1),
-    x.mode === "ranked" && P.beginRanked($t),
     f.reset(x, x.seed || 127),
     (f.contract = x.id === "free" || x.mode === "city" ? null : Ki(Gt, Math.random, x)),
     (Gt = f.contract?.id || Gt),
@@ -5096,8 +5124,13 @@ function oi(i) {
     g("#retry-button").focus({ preventScroll: !0 }));
 }
 function ri() {
-  (g("#chase-view").classList.toggle("active", !_e),
-    g("#cockpit-view").classList.toggle("active", _e));
+  const chase = g("#chase-view"), cockpit = g("#cockpit-view");
+  chase.classList.toggle("active", !_e);
+  cockpit.classList.toggle("active", _e);
+  chase.setAttribute("aria-pressed", String(!_e));
+  cockpit.setAttribute("aria-pressed", String(_e));
+  chase.textContent = `CHASE · ${te(E.keys.camera)}`;
+  cockpit.textContent = `COCKPIT · ${te(E.keys.camera)}`;
 }
 function li(i) {
   document.querySelector("#flight-stage").classList.toggle("cockpit-active", i);
@@ -5244,6 +5277,7 @@ const te = (i) =>
     Escape: "ESC",
   })[i] || i.replace("Key", "").replace("Digit", "");
 function Xe() {
+  ye = null;
   if (K.enabled) {
     ci();
     return;
@@ -6002,7 +6036,7 @@ try {
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.11.2",
+      version: "3.11.3",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,

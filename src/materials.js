@@ -273,9 +273,9 @@ export function surfaceTextures(mapId = "azure") {
         }
         // Sparkle glints in snow/ice and pale mineral flecks in rock.
         if (micro > 0.965 && (mapId === "glacier" || layer)) {
-          bytes[o] += 26;
-          bytes[o + 1] += 28;
-          bytes[o + 2] += 30;
+          bytes[o] = Math.min(255, bytes[o] + 26);
+          bytes[o + 1] = Math.min(255, bytes[o + 1] + 28);
+          bytes[o + 2] = Math.min(255, bytes[o + 2] + 30);
         }
         bytes[o + 3] = clamp(height) * 255; // independent linear relief channel
       }
@@ -681,6 +681,7 @@ export function upgradeWater(material) {
   // size, angle), refreshed per frame by the renderer. The fragment
   // shader evaluates the same coast function as terrain-shape.js so
   // turquoise shallows and the animated surf band hug the real coast.
+  material.uniforms.detailQuality = terrainQuality;
   material.uniforms.islands = {
     value: Array.from({ length: 16 }, () => new T.Vector4(0, -99999, 1, 0)),
   };
@@ -697,7 +698,7 @@ export function upgradeWater(material) {
     `
     varying vec3 vWorld;varying float vCrest;varying vec2 vSlope;
     uniform float time,distance;uniform vec3 eye,waterColor,fogColor,skyColor,sunDirection,sunColor;uniform sampler2D ripple;
-    uniform vec4 islands[16];
+    uniform vec4 islands[16];uniform float detailQuality;
     float whash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
     // Coast value matching islandHeight(): >0 land, 0 waterline,
     // negative open sea (magnitude ~ distance/size). Returns the
@@ -762,6 +763,8 @@ export function upgradeWater(material) {
       float spec=a2/(3.14159*pow(nh*nh*(a2-1.)+1.,2.));
       color+=sunColor*min(spec*.02,3.)*smoothstep(-.05,.12,sunDirection.y);
       float sparkle=pow(whash(floor(p*6.5)+floor(time*2.7)),7.);
+      float cellsPerPixel=max(fwidth(p.x),fwidth(p.y))*6.5;
+      sparkle*=mix(1.,1.-smoothstep(.7,1.6,cellsPerPixel),detailQuality);
       float glitter=pow(nh,340.)*(.3+1.7*sparkle)*nearDetail;
       color+=sunColor*glitter*1.5*smoothstep(-.02,.14,sunDirection.y);
       // Whitecaps: foam breaks on Gerstner crests, broken up by ripple

@@ -2,8 +2,8 @@
 
 ## Exact checkpoint
 
-- **v3.11.1 Round 2**, local tested checkpoint made 2026-12-15 from v3.11.0
-  Round 1 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
+- **v3.11.2 Round 3**, local tested checkpoint made 2026-12-15 from v3.11.1
+  Round 2 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
   originals were not modified. No optimisation downgrade was made.
 - Changes: see `CHANGELOG.md`. Tests and limits: see `VALIDATION.md`.
 - **Not GPU/browser/play/ear verified** (headless Chrome WebGL policy block in
@@ -32,12 +32,10 @@ the exact supplied vendored chunk.
    Space, cockpit, night), frame times, context-loss and resize/mobile
    checks; tune bloom/cloud/reflection strengths only from that evidence.
    Also manually check audio sliders/import/reset and multi-tab saves.
-2. Concurrent ranked is not fixed: opening a second tab during a ranked
-   sortie can recover it as lost. Needs a lease/heartbeat or session
-   ownership design, not a timestamp patch. Signed-in cloud revision
-   conflicts and cross-tab custom-music staleness likewise need design.
-   `Ga.read()` corrupt-flag side effects on dormant account paths should be
-   fixed properly by returning flags instead of mutating.
+2. Real-browser multi-tab/cloud check of the ranked lease (background
+   throttling, duplicate tabs, crash recovery), signed-in conflict flow and
+   cross-tab custom music. Code-level lease, pure reads, cloud refresh and
+   per-slot audio queue landed in Round 3.
 3. Flight load factor mixes acceleration units; fixing changes handling, so
    only with a checked flight comparison. Enemy vertical bounds and city
    centre-based routing helpers need play testing.
@@ -48,7 +46,7 @@ the exact supplied vendored chunk.
    remapping and touch settings, and apply mobile layout only while touch is
    active. Needs device/screenshot validation; do not naively widen
    `pointer:coarse`.
-6. Restore/import audio serialization; full renderer disposal/recreation
+6. Full renderer disposal/recreation
    (currently unreachable; calling dispose alone would be fake support);
    airframe/skin still synthesise 4096 CPU arrays before fitting uploads on
    sub-4096 devices; nested-route HTML bootstrap needs a server rewrite.

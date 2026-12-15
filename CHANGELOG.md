@@ -1,5 +1,33 @@
 # Changelog
 
+## 3.11.2 — Round 3 (session ownership and race fixes)
+
+- Ranked session ownership: a random per-page lease (90 s expiry, 5 s
+  heartbeat, deliberately not sessionStorage) stops a second tab recovering
+  an active sortie as lost or starting another ranked sortie. A closed or
+  crashed tab is recovered after lease expiry by a deferred check; a result
+  clears only its own lease. Legacy markers without a lease still recover.
+- Profile reads are pure: `readResult()` returns corrupt flags instead of
+  mutating the active profile. Dormant account/guest reads cannot clear or
+  create corrupt-save protection; a corrupt account is no longer overwritten
+  with defaults on switch, and an explicit clean cloud/replacement copy first
+  preserves the corrupt bytes under the backup key. Corrupt guest import is
+  refused.
+- Cloud flush re-reads the device profile and shared revision first, so a
+  tab that sat idle while another tab progressed/synced cannot upload stale
+  progress; keeping local in a conflict likewise uses the newest device copy.
+- Music restore/import/reset/cross-tab reload are serialized per slot, so a
+  reset during an import cannot let the import resurrect the deleted track.
+  Persisted custom-track changes signal other tabs to reload that slot;
+  IndexedDB version-change closes the stale connection.
+- Saved settings are sanitized: wrong-typed JSON, volumes, toggles, keys and
+  version stamps cannot reach audio gains, inputs or the renderer. Valid
+  settings, quality tiers, saves and control mappings are preserved.
+- Not changed: flight handling/G, enemy bounds/routing, bloom/cloud/
+  reflection strengths, screenshot layout, hybrid-touch activation, or
+  4096 airframe/skin CPU synthesis (absolute seam/marking coordinates make a
+  blind scale unsafe). No GPU/browser/play/ear verification.
+
 ## 3.11.1 — Round 2 (verified code-level fixes)
 
 - Fonts renamed to the exact hashed filenames already in SKYCHROME2

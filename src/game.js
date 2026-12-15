@@ -47,6 +47,7 @@ import {
 } from "./gl-init.js";
 import { assetUrl } from "./asset-url.js";
 import { setMaxTextureSize } from "./texture-limits.js";
+import { sanitizeSettings } from "./settings.js";
 import "./upgrades.css";
 import {
   ShaderChunk as fi, mergeGeometries as Pe, WebGLRenderer as mi,
@@ -2313,7 +2314,13 @@ class La {
             t.result.objectStoreNames.contains("tracks") ||
               t.result.createObjectStore("tracks", { keyPath: "slot" });
           }),
-            (t.onsuccess = () => e(t.result)),
+            (t.onsuccess = () => {
+              t.result.onversionchange = () => {
+                t.result.close();
+                this.connection = null;
+              };
+              e(t.result);
+            }),
             (t.onerror = () => s(t.error)),
             (t.onblocked = () =>
               s(
@@ -2489,24 +2496,56 @@ class Oa {
                 url: null,
                 status: "Built-in theme",
                 generation: 0,
+                queue: Promise.resolve(),
               },
             ]
           );
         }),
       )),
+      globalThis.addEventListener?.("storage", (e) => {
+        if (e.key !== "skychrome-music-change-v1") return;
+        try {
+          const s = JSON.parse(e.newValue || "null");
+          if (Ta.includes(s?.slot))
+            this.enqueueTrack(s.slot, () => this.restoreSlot(s.slot));
+        } catch {}
+      }),
       this.restoreMusic());
   }
+  // One queue per slot: restore, import, reset and cross-tab reloads
+  // can no longer interleave IndexedDB writes (a reset during an
+  // import previously let the import resurrect the deleted track).
+  enqueueTrack(e, s) {
+    const t = this.tracks[e],
+      n = t.queue.then(s, s);
+    t.queue = n.catch(() => {});
+    return n;
+  }
+  signalTrack(e) {
+    try {
+      localStorage.setItem(
+        "skychrome-music-change-v1",
+        JSON.stringify({ slot: e, nonce: `${Date.now()}-${Math.random()}` }),
+      );
+    } catch {}
+  }
+  async restoreSlot(e) {
+    const s = this.tracks[e];
+    ++s.generation;
+    try {
+      const t = await this.library.read(e);
+      if (t?.blob)
+        this.replaceTrack(e, URL.createObjectURL(t.blob), t.name, !0, !0);
+      else if (s.custom)
+        this.replaceTrack(e, assetUrl(Dt[e].path), Dt[e].name, !1, !1);
+    } catch {}
+  }
   async restoreMusic() {
-    for (const e of ["lobby", "match"]) {
-      const s = this.tracks[e],
-        t = s.generation;
-      try {
-        const n = await this.library.read(e);
-        n?.blob &&
-          t === s.generation &&
-          this.replaceTrack(e, URL.createObjectURL(n.blob), n.name, !0, !0);
-      } catch {}
-    }
+    await Promise.all(
+      ["lobby", "match"].map((e) =>
+        this.enqueueTrack(e, () => this.restoreSlot(e)),
+      ),
+    );
     this.onchange();
   }
   init() {
@@ -3037,7 +3076,10 @@ class Oa {
                       gain: 0.07,
                     });
   }
-  async importTrack(e, s) {
+  importTrack(e, s) {
+    return this.enqueueTrack(e, () => this.importTrackNow(e, s));
+  }
+  async importTrackNow(e, s) {
     const t = this.tracks[e],
       n = ++t.generation;
     ((t.status = "Checking audio file…"), this.onchange());
@@ -3050,6 +3092,7 @@ class Oa {
       let r = !0;
       try {
         await this.library.write(e, s);
+        this.signalTrack(e);
       } catch {
         r = !1;
       }
@@ -3086,12 +3129,16 @@ class Oa {
       this.syncMusic(),
       this.onchange());
   }
-  async resetTrack(e) {
+  resetTrack(e) {
+    return this.enqueueTrack(e, () => this.resetTrackNow(e));
+  }
+  async resetTrackNow(e) {
     const s = this.tracks[e];
     ++s.generation;
     let t = !0;
     try {
       await this.library.remove(e);
+      this.signalTrack(e);
     } catch {
       t = !1;
     }
@@ -3440,7 +3487,8 @@ class Ha {
     const s = ++this.epoch;
     ((this.user = e), (this.conflict = null), this.emit("loading"));
     const t = this.meta(e),
-      n = this.store.read(e.id);
+      local = this.store.readResult(e.id),
+      n = local.profile;
     this.revision = t.revision || 0;
     const { data: o, error: r } = await this.client
       .from("player_saves")
@@ -3451,7 +3499,7 @@ class Ha {
       this.suppress = !0;
       try {
         if (r) {
-          (this.store.switchOwner(e.id, n),
+          (this.store.switchOwner(e.id, local),
             this.saveMeta(!0),
             this.emit(
               "offline",
@@ -3465,16 +3513,21 @@ class Ha {
             cloud: Q(o.progress),
             cloudRevision: o.revision,
           }),
-            this.store.switchOwner(e.id, n),
+            this.store.switchOwner(e.id, local),
             this.emit("conflict"));
           return;
         }
-        ((this.revision = o?.revision || 0),
-          this.store.switchOwner(e.id, o && !t.dirty ? Q(o.progress) : n));
+        this.revision = o?.revision || 0;
+        if (o && !t.dirty) {
+          // A clean cloud copy may replace a corrupt device copy only
+          // after the corrupt bytes have been preserved for recovery.
+          if (local.readFailed) this.store.preserveCorrupt(e.id, local.corruptRaw);
+          this.store.switchOwner(e.id, Q(o.progress));
+        } else this.store.switchOwner(e.id, local);
         const a = !o || !!t.dirty || this.store.dirty;
         (this.saveMeta(a), this.emit(a ? "pending" : "synced"));
       } catch (a) {
-        (this.store.switchOwner(e.id, n), this.emit("error", a.message));
+        (this.store.switchOwner(e.id, local), this.emit("error", a.message));
         return;
       } finally {
         this.suppress = !1;
@@ -3514,6 +3567,12 @@ class Ha {
       !this.meta().dirty
     )
       return;
+    // Another tab may have progressed or synced since this tab last
+    // acted: never flush its stale in-memory profile or revision.
+    this.store.refresh();
+    if (this.store.readFailed) return;
+    const meta = this.meta();
+    if (Number.isFinite(meta.revision)) this.revision = meta.revision;
     const e = this.user.id,
       s = this.epoch,
       t = JSON.stringify(this.store.profile);
@@ -3562,6 +3621,10 @@ class Ha {
   resolve(e) {
     if (!this.conflict) return;
     const s = this.conflict;
+    if (e !== "cloud") {
+      this.store.refresh();
+      if (!this.store.readFailed) s.local = Q(this.store.profile);
+    }
     ((this.revision = s.cloudRevision),
       (this.conflict = null),
       (this.suppress = !0),
@@ -3577,7 +3640,10 @@ class Ha {
       throw new Error(
         "Resolve your cloud save before importing another profile.",
       );
-    this.store.change(this.store.read("guest"));
+    const guest = this.store.readResult("guest");
+    if (guest.readFailed)
+      throw new Error("Your guest save could not be read, so it was not imported.");
+    this.store.change(guest.profile);
   }
   async signOut() {
     await this.flush();
@@ -4463,7 +4529,7 @@ const Ms = {
     spacecraft: "xwing",
     keys: { ...Vs },
   };
-let E = { ...Za, ...qs("skychrome-settings", {}) };
+let E = sanitizeSettings(qs("skychrome-settings", {}), Za);
 E.keys = qa(E.keys, E.controlsVersion);
 E.controlsVersion = 3;
 if (!AIRCRAFT.some((v) => v.id === E.aircraft)) E.aircraft = "spectre";
@@ -4544,7 +4610,7 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.1</span></div></section>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.2</span></div></section>
   <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
@@ -4818,6 +4884,10 @@ async function es() {
   if (!R || Nt) return;
   if (lt.status === "loading") {
     ne("Restoring your player save. Launch again in a moment.");
+    return;
+  }
+  if (x.mode === "ranked" && P.activeRankedLease()) {
+    ne("A ranked sortie is already active in another tab.");
     return;
   }
   ((Nt = !0), (We = !0), q.init());
@@ -5932,7 +6002,7 @@ try {
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.11.1",
+      version: "3.11.2",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,

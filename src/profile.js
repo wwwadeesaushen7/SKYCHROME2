@@ -582,33 +582,53 @@ function ma(i, e) {
 
 export { Ge, W, Gs, Ct, De, Ns, Bs, N, js, os, Q, we, xe, fa, ma };
 
+const RANKED_LEASE_MS = 90_000;
+const RANKED_HEARTBEAT_MS = 5_000;
+
 class Ga {
   constructor(e = globalThis.localStorage) {
-    ((this.storage = e),
-      (this.owner = "guest"),
-      (this.dirty = !1),
-      (this.onchange = () => {}),
-      (this.error = ""),
-      (this.profile = this.read("guest")),
-      this.recoverRanked());
+    this.storage = e;
+    this.owner = "guest";
+    this.dirty = !1;
+    this.onchange = () => {};
+    this.error = "";
+    // Random per page instance, deliberately not sessionStorage:
+    // duplicated tabs can copy sessionStorage and would look alike.
+    this.session = js();
+    this.leaseTimer = null;
+    this.recoveryTimer = null;
+    this.applyRead(this.readResult("guest"));
+    this.recoverRanked();
   }
   key(e = this.owner) {
     return `skychrome-player-v1:${e}`;
   }
-  read(e) {
-    this.readFailed = false;
-    this.corruptRaw = null;
+  leaseKey(e = this.owner) {
+    return `skychrome-ranked-lease-v1:${e}`;
+  }
+  // Pure read: corrupt flags are returned, never written onto the
+  // currently active profile. Dormant account/guest reads therefore
+  // cannot make a healthy current save look corrupt, or clear the
+  // protection on a corrupt one.
+  readResult(e) {
     let raw = null;
     try {
       raw = this.storage.getItem(this.key(e));
-      if (raw) return Q(JSON.parse(raw));
+      if (raw)
+        return {
+          profile: Q(JSON.parse(raw)),
+          readFailed: false,
+          corruptRaw: null,
+          error: "",
+        };
     } catch {
-      // v3.11.0: never let a later persist()/owner switch silently
-      // overwrite a corrupt-but-recoverable save with defaults.
-      this.readFailed = true;
-      this.corruptRaw = raw;
-      this.error =
-        "Your saved profile could not be read. Import a backup to recover it.";
+      return {
+        profile: os(),
+        readFailed: true,
+        corruptRaw: raw,
+        error:
+          "Your saved profile could not be read. Import a backup to recover it.",
+      };
     }
     const s = os();
     if (e === "guest")
@@ -618,13 +638,33 @@ class Ga {
         const n = JSON.parse(
           this.storage.getItem("skychrome-settings") || "{}",
         );
-        return (
-          ["arctic", "graphite", "copper"].includes(n?.finish) &&
-            (s.equipped = n.finish),
-          Q(s)
-        );
+        ["arctic", "graphite", "copper"].includes(n?.finish) &&
+          (s.equipped = n.finish);
+        return {
+          profile: Q(s),
+          readFailed: false,
+          corruptRaw: null,
+          error: "",
+        };
       } catch {}
-    return s;
+    return { profile: s, readFailed: false, corruptRaw: null, error: "" };
+  }
+  read(e) {
+    return this.readResult(e).profile;
+  }
+  applyRead(e) {
+    this.profile = e.profile;
+    this.readFailed = !!e.readFailed;
+    this.corruptRaw = e.corruptRaw || null;
+    this.error = e.error || "";
+  }
+  preserveCorrupt(e = this.owner, s = this.corruptRaw) {
+    if (!s) return;
+    try {
+      const backupKey = `${this.key(e)}:corrupt-backup`;
+      if (!this.storage.getItem(backupKey))
+        this.storage.setItem(backupKey, s);
+    } catch {}
   }
   persist() {
     if (this.readFailed) return false;
@@ -644,8 +684,6 @@ class Ga {
   }
   // Re-read before mutating so an idle tab cannot overwrite another
   // tab's newer progress with its whole stale in-memory profile.
-  // Deliberately not read(): that resets corrupt-save flags and can
-  // substitute defaults/legacy data for a missing key.
   refresh() {
     if (this.readFailed) return;
     let raw = null;
@@ -672,34 +710,149 @@ class Ga {
       this.persist(),
       this.onchange());
   }
+  readLease() {
+    try {
+      const e = JSON.parse(this.storage.getItem(this.leaseKey()) || "null");
+      return e &&
+        typeof e.id == "string" &&
+        e.id.length < 100 &&
+        typeof e.session == "string" &&
+        Number.isFinite(e.expires)
+        ? e
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  rankedLease(e = this.profile.activeRanked, s = Date.now()) {
+    const t = this.readLease();
+    return t && e && t.id === e && t.expires > s ? t : null;
+  }
+  activeRankedLease() {
+    this.refresh();
+    return this.rankedLease();
+  }
+  otherRankedLease() {
+    const e = this.activeRankedLease();
+    return e && e.session !== this.session ? e : null;
+  }
+  removeStored(e) {
+    try {
+      this.storage.removeItem ? this.storage.removeItem(e) : this.storage.setItem(e, "");
+    } catch {}
+  }
+  stopLeaseTimers() {
+    clearInterval(this.leaseTimer);
+    clearTimeout(this.recoveryTimer);
+    this.leaseTimer = null;
+    this.recoveryTimer = null;
+  }
+  writeLease(e) {
+    try {
+      this.storage.setItem(
+        this.leaseKey(),
+        JSON.stringify({
+          id: e,
+          session: this.session,
+          expires: Date.now() + RANKED_LEASE_MS,
+        }),
+      );
+    } catch {
+      return false;
+    }
+    clearInterval(this.leaseTimer);
+    // 90 s expiry with a 5 s heartbeat survives ordinary background
+    // timer throttling; an actually closed/crashed tab is recovered
+    // by the deferred check in any tab that saw the lease.
+    this.leaseTimer = setInterval(() => {
+      const s = this.readLease();
+      if (!s || s.id !== e || s.session !== this.session) {
+        clearInterval(this.leaseTimer);
+        this.leaseTimer = null;
+        return;
+      }
+      try {
+        this.storage.setItem(
+          this.leaseKey(),
+          JSON.stringify({ ...s, expires: Date.now() + RANKED_LEASE_MS }),
+        );
+      } catch {}
+    }, RANKED_HEARTBEAT_MS);
+    this.leaseTimer?.unref?.();
+    return true;
+  }
+  clearLease(e) {
+    const s = this.readLease();
+    if (s?.id === e && (s.session === this.session || s.expires <= Date.now()))
+      this.removeStored(this.leaseKey());
+    if (!s || s.id === e) {
+      clearInterval(this.leaseTimer);
+      this.leaseTimer = null;
+    }
+  }
   recoverRanked() {
-    this.profile.activeRanked &&
-      this.record({
-        id: this.profile.activeRanked,
-        mode: "ranked",
-        result: "lost",
-        mission: "Ranked · interrupted sortie",
-        score: 0,
-        kills: 0,
-        rings: 0,
-        time: 0,
-      });
+    if (this.readFailed || !this.profile.activeRanked) return;
+    const e = this.profile.activeRanked,
+      s = this.rankedLease(e);
+    if (s) {
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = setTimeout(
+        () => {
+          this.recoveryTimer = null;
+          this.refresh();
+          this.recoverRanked();
+        },
+        Math.max(50, s.expires - Date.now() + 50),
+      );
+      this.recoveryTimer?.unref?.();
+      return;
+    }
+    this.record({
+      id: e,
+      mode: "ranked",
+      result: "lost",
+      mission: "Ranked · interrupted sortie",
+      score: 0,
+      kills: 0,
+      rings: 0,
+      time: 0,
+    });
   }
   switchOwner(e, s) {
-    ((this.owner = e || "guest"),
-      (this.profile = s ? ((this.readFailed = false), Q(s)) : this.read(this.owner)),
-      (this.dirty = !1),
-      this.persist(),
-      this.recoverRanked(),
-      this.onchange());
+    if (e === this.owner && this.readFailed && s && !("readFailed" in s))
+      this.preserveCorrupt();
+    this.stopLeaseTimers();
+    this.owner = e || "guest";
+    if (s && typeof s == "object" && "readFailed" in s && "profile" in s)
+      this.applyRead(s);
+    else if (s)
+      this.applyRead({
+        profile: Q(s),
+        readFailed: false,
+        corruptRaw: null,
+        error: "",
+      });
+    else this.applyRead(this.readResult(this.owner));
+    this.dirty = !1;
+    this.persist();
+    this.recoverRanked();
+    this.onchange();
   }
   beginRanked(e = js()) {
-    return (this.update((p) => ({ ...p, activeRanked: e })), e);
+    this.refresh();
+    if (this.activeRankedLease()) return null;
+    if (!this.readFailed && this.profile.activeRanked) this.recoverRanked();
+    if (this.activeRankedLease()) return null;
+    if (!this.readFailed) this.writeLease(e);
+    this.update((p) => ({ ...p, activeRanked: e }));
+    return e;
   }
   record(e) {
     this.refresh();
     const s = ma(this.profile, e);
-    return (s.duplicate || this.change(s.profile), s);
+    s.duplicate || this.change(s.profile);
+    if (e.mode === "ranked") this.clearLease(e.id);
+    return s;
   }
   export() {
     return JSON.stringify(
@@ -716,17 +869,10 @@ class Ga {
     const s = JSON.parse(e);
     if (s.game !== "SKYCHROME")
       throw new Error("Choose a Skychrome player backup.");
-    if (this.readFailed && this.corruptRaw) {
-      try {
-        const backupKey = `${this.key()}:corrupt-backup`;
-        if (!this.storage.getItem(backupKey))
-          this.storage.setItem(backupKey, this.corruptRaw);
-      } catch {}
-    }
+    if (this.readFailed) this.preserveCorrupt();
     this.readFailed = false;
     this.corruptRaw = null;
     this.change(Q(s.profile));
   }
 }
-
 export { Ga };

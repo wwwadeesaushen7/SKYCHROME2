@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.11.5 — Round 6 (ocean precision + verified audit fixes)
+
+- Ocean endless distance: exact 1000-unit reduction (every ripple
+  scale is an integer number of repeat cycles per 1000 units, sparkle
+  cells reduced modulo 6500) plus CPU double-precision Gerstner phase
+  offsets reduced modulo true 2*pi. No 3900 terrain wrap, no visual
+  strength change; long free flight no longer quantises the sea.
+- City -> same-map flight no longer leaves terrain/peaks/shoreline/
+  detail invisible. Authored palette/preset fog density is no longer
+  stomped to 0.00075 every frame (fog will thin to authored levels;
+  not GPU-verified). Hangar shadow clamped to device texture limit.
+  City spires no longer float. Build guard refuses .git and files.
+- Ranked fails closed without a durable lease/marker (corrupt/full
+  storage); launch revalidates mission/owner/context across the
+  fullscreen await and rolls back cleanly. Failed settings save no
+  longer advances the cross-tab baseline. Corrupt legacy settings no
+  longer return unsanitized history. City finish uses the
+  interpolated line crossing, not the whole tick.
+- Queued: latent cloud account-load stale-copy race (account config
+  empty), water specular AA and all GPU/screenshot/play items.
+  No GPU/browser/play/ear verification.
+
 ## 3.11.4 — Round 5 (verified audit fixes)
 
 - Personal best is a stored field seeded from legacy history/levels/city,

@@ -1042,7 +1042,9 @@ class ea {
     }
     this.syncCityRings();
     if (this.distance >= CITY_COURSE_LENGTH) {
-      this.cityEffectiveTime = cityEffectiveSeconds(this.time, this.cityPenalty);
+      // v3.11.5: interpolated line crossing, not the whole tick.
+      const finishFrac = travelled > 0 ? Math.max(0, Math.min(1, (CITY_COURSE_LENGTH - previousDistance) / travelled)) : 1;
+      this.cityEffectiveTime = cityEffectiveSeconds((this.time - e) + finishFrac * e, this.cityPenalty);
       this.cityMedal = cityMedal(this.cityEffectiveTime);
       this.score = cityScore({
         checkpointsHit: this.checkpointsHit,

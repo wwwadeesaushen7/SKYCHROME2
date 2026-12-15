@@ -19,6 +19,7 @@ import {
   terrainMaterial,
   upgradeSky,
   upgradeWater,
+  seaDistanceState,
   waterGridCoordinate,
   terrainQuality,
   planetTextures,
@@ -102,7 +103,8 @@ export class UpgradeRenderer {
     // The hangar's key light now casts a real aircraft shadow onto its floor.
     const key = owner.hangar.scene.children.find((o) => o.isDirectionalLight);
     key.castShadow = true;
-    key.shadow.mapSize.set(4096, 4096);
+    const hangarShadow = Math.min(4096, owner.renderer.capabilities.maxTextureSize || 4096);
+    key.shadow.mapSize.set(hangarShadow, hangarShadow);
     Object.assign(key.shadow.camera, {
       left: -18,
       right: 18,
@@ -525,7 +527,10 @@ export class UpgradeRenderer {
     r.cloudMesh.visible = !space && !this.cinematic?.enabled;
     this.spaceGroup.visible = space;
     r.scene.background = space ? this.spaceBackground : null;
-    r.scene.fog.density = space ? 0 : this.fogDensity || 0.00075;
+    // v3.11.5: never stomp the authored palette/preset density
+    // (this ran every frame and pinned fog at 0.00075 forever).
+    if (space) r.scene.fog.density = 0;
+    else if (!(r.scene.fog.density > 0)) r.scene.fog.density = this.fogDensity || 0.00075;
     // v3.9.0 bug fix: prepare() calls setOperation() every frame, and
     // these assignments used to stomp the time-of-day preset one frame
     // after it was applied (night got a 2.0-intensity "moon" and dawn
@@ -750,12 +755,13 @@ export class UpgradeRenderer {
       this.cinematic?.invalidateMaterials();
     }
     if (this.city) this.city.group.visible = this.cityMode && !deck;
-    if (this.cityMode) {
-      r.terrain.visible = false;
-      r.peaks.visible = false;
-      r.shoreline.visible = false;
-      r.detailMesh.visible = false;
-    }
+    // v3.11.5: unconditional, or City -> same-map flight left the
+    // terrain invisible (only a Space toggle restored it).
+    const showTerrain = !this.cityMode && !this.space;
+    r.terrain.visible = showTerrain;
+    r.peaks.visible = showTerrain;
+    r.shoreline.visible = showTerrain;
+    r.detailMesh.visible = showTerrain;
     this.cockpit.group.visible = !deck && this.cockpit.group.visible;
   }
   update(state, cockpit, time) {
@@ -764,6 +770,11 @@ export class UpgradeRenderer {
     if (this.cityMode && this.city) this.city.update(state, time);
     // v3.9.0 water shallows/surf: refresh island coast data (wrapped
     // z follows the same 3900-unit cycle as the terrain shader).
+    // v3.11.5: exact 1000-unit sea distance reduction + CPU
+    // Gerstner phases (game.js wrote the raw endless distance).
+    const sea = seaDistanceState(state.distance);
+    r.ocean.material.uniforms.distance.value = sea.reduced;
+    r.ocean.material.uniforms.seaPhase?.value.set(...sea.phases);
     const islandUniform = r.ocean.material.uniforms.islands;
     if (islandUniform) {
       const list = this.cityMode ? EMPTY_ISLANDS : islandsForMap(r.mapId);

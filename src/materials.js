@@ -628,6 +628,30 @@ export const SEA_WAVES = Object.freeze([
   Object.freeze({ dir: [0.96, -0.28], wavelength: 120, amplitude: 0.3, speed: 1.45, steepness: 0.42 }),
   Object.freeze({ dir: [-0.2, -0.98], wavelength: 64, amplitude: 0.15, speed: 1.9, steepness: 0.35 }),
 ]);
+// v3.11.5: endless-distance precision. The raw distance reached
+// float32 shader uniforms, so after long free flight the sea
+// coordinate quantised (sparkle/ripple jitter). Every ripple scale
+// is an integer number of RepeatWrapping cycles per 1000 units
+// (.021/.049/.13/.31/.63/1.35 -> 21/49/130/310/630/1350) and the
+// sparkle cell is reduced modulo 6500 in-shader, so reducing the
+// distance modulo 1000 is exact for both. Gerstner wavelengths do
+// not divide 1000, so the removed whole thousands are folded into
+// per-wave phase offsets here in double precision, using the same
+// 6.2831853 constant as the GLSL. Never a 3900 wrap: that is the
+// terrain cycle and would jump the sea.
+export function seaDistanceState(distance) {
+  const reduced = ((distance % 1000) + 1000) % 1000;
+  const removed = distance - reduced;
+  const tau = 6.2831853;
+  const phases = SEA_WAVES.map((w) => {
+    const a = -(tau / w.wavelength) * w.dir[1] * removed;
+    // Reduce modulo true 2*pi (GLSL sin/cos), not the 6.2831853
+    // wave-number constant, or the error grows with distance.
+    const turn = Math.PI * 2;
+    return ((a % turn) + turn) % turn;
+  });
+  return { reduced, phases };
+}
 export function seaWaveHeight(x, z, t) {
   let h = 0;
   for (const w of SEA_WAVES) {
@@ -656,17 +680,18 @@ export function waterGridCoordinate(u, centre = 0, half = 8000, power = 1.45) {
   return centre + Math.pow(t, power) * (half - centre);
 }
 const waves = `
+uniform vec4 seaPhase;
 vec3 gerstner(vec2 p,float t,out vec2 slope,out float crest){
   vec3 disp=vec3(0.);slope=vec2(0.);crest=0.;
   // wave(dir, wavelength, amplitude, speed, steepness) x4 — see SEA_WAVES
   for(int i=0;i<4;i++){
-    vec2 dir;float len,amp,spd,steep;
-    if(i==0){dir=vec2(.82,.57);len=380.;amp=.95;spd=.85;steep=.55;}
-    else if(i==1){dir=vec2(-.45,.89);len=220.;amp=.58;spd=1.05;steep=.5;}
-    else if(i==2){dir=vec2(.96,-.28);len=120.;amp=.3;spd=1.45;steep=.42;}
-    else{dir=vec2(-.2,-.98);len=64.;amp=.15;spd=1.9;steep=.35;}
+    vec2 dir;float len,amp,spd,steep,off;
+    if(i==0){dir=vec2(.82,.57);len=380.;amp=.95;spd=.85;steep=.55;off=seaPhase.x;}
+    else if(i==1){dir=vec2(-.45,.89);len=220.;amp=.58;spd=1.05;steep=.5;off=seaPhase.y;}
+    else if(i==2){dir=vec2(.96,-.28);len=120.;amp=.3;spd=1.45;steep=.42;off=seaPhase.z;}
+    else{dir=vec2(-.2,-.98);len=64.;amp=.15;spd=1.9;steep=.35;off=seaPhase.w;}
     float k=6.2831853/len;
-    float phase=k*dot(dir,p)-spd*t;
+    float phase=k*dot(dir,p)-spd*t+off;
     float s=sin(phase),c=cos(phase);
     disp.y+=amp*s;
     disp.xz+=dir*(steep*amp*c);
@@ -682,6 +707,7 @@ export function upgradeWater(material) {
   // shader evaluates the same coast function as terrain-shape.js so
   // turquoise shallows and the animated surf band hug the real coast.
   material.uniforms.detailQuality = terrainQuality;
+  material.uniforms.seaPhase = { value: new T.Vector4(0, 0, 0, 0) };
   material.uniforms.islands = {
     value: Array.from({ length: 16 }, () => new T.Vector4(0, -99999, 1, 0)),
   };
@@ -762,7 +788,8 @@ export function upgradeWater(material) {
       float rough=mix(.2,.09,nearDetail),a2=pow(rough,4.);
       float spec=a2/(3.14159*pow(nh*nh*(a2-1.)+1.,2.));
       color+=sunColor*min(spec*.02,3.)*smoothstep(-.05,.12,sunDirection.y);
-      float sparkle=pow(whash(floor(p*6.5)+floor(time*2.7)),7.);
+      vec2 sparkleCell=floor(p*6.5);sparkleCell.y=mod(sparkleCell.y,6500.);
+      float sparkle=pow(whash(sparkleCell+floor(time*2.7)),7.);
       float cellsPerPixel=max(fwidth(p.x),fwidth(p.y))*6.5;
       sparkle*=mix(1.,1.-smoothstep(.7,1.6,cellsPerPixel),detailQuality);
       float glitter=pow(nh,340.)*(.3+1.7*sparkle)*nearDetail;

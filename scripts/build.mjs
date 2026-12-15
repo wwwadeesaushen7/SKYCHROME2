@@ -1,10 +1,11 @@
 import * as esbuild from "esbuild";
-import { cp, rm, mkdir, copyFile } from "node:fs/promises";
+import { cp, rm, mkdir, copyFile, stat } from "node:fs/promises";
 import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const out = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, "dist");
 const inside=(parent,child)=>{const x=path.relative(parent,child);return x===""||(x!==".."&&!x.startsWith(`..${path.sep}`)&&!path.isAbsolute(x))};
-if(inside(out,root)||["src","public","scripts","tests","node_modules"].some(d=>inside(path.join(root,d),out))) throw new Error(`Refusing unsafe output directory: ${out}`);
+if(inside(out,root)||["src","public","scripts","tests","node_modules",".git"].some(d=>inside(path.join(root,d),out))) throw new Error(`Refusing unsafe output directory: ${out}`);
+if ((await stat(out).catch(() => null))?.isFile()) throw new Error(`Refusing unsafe output directory: ${out}`);
 await rm(out, { recursive: true, force: true });
 await mkdir(path.join(out, "assets"), { recursive: true });
 await cp(path.join(root, "public"), out, { recursive: true });

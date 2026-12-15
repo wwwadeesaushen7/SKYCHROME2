@@ -798,9 +798,10 @@ export class CityRenderer {
         this.helipads.setMatrixAt(padCount++, dummy.matrix);
       }
       if (hash(i, 3, 108) < 0.14 && spireCount < 400 && b.height > 72) {
-        dummy.position.set(b.x, top + 11, z);
+        const spireScale = 0.8 + hash(i, 4, 109) * 0.7;
+        dummy.position.set(b.x, top + 11 * spireScale, z);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 0.8 + hash(i, 4, 109) * 0.7, 1);
+        dummy.scale.set(1, spireScale, 1);
         dummy.updateMatrix();
         this.spires.setMatrixAt(spireCount++, dummy.matrix);
       }

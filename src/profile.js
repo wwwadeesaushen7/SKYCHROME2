@@ -661,7 +661,7 @@ class Ga {
           error: "",
         };
       } catch {}
-    return { profile: s, readFailed: false, corruptRaw: null, error: "" };
+    return { profile: Q(s), readFailed: false, corruptRaw: null, error: "" };
   }
   read(e) {
     return this.readResult(e).profile;
@@ -857,12 +857,23 @@ class Ga {
   }
   beginRanked(e = js()) {
     this.refresh();
-    if (this.activeRankedLease()) return null;
-    if (!this.readFailed && this.profile.activeRanked) this.recoverRanked();
-    if (this.activeRankedLease()) return null;
-    if (!this.readFailed) this.writeLease(e);
+    // v3.11.5: ranked fails closed — no durable lease/marker, no
+    // sortie (corrupt or full storage previously launched anyway).
+    if (this.readFailed || this.activeRankedLease()) return null;
+    if (this.profile.activeRanked) this.recoverRanked();
+    if (this.activeRankedLease() || !this.writeLease(e)) return null;
     this.update((p) => ({ ...p, activeRanked: e }));
+    if (this.persistFailed) {
+      this.profile = { ...this.profile, activeRanked: null };
+      this.clearLease(e);
+      return null;
+    }
     return e;
+  }
+  cancelRanked(e) {
+    if (this.profile.activeRanked === e)
+      this.update((p) => ({ ...p, activeRanked: null }));
+    this.clearLease(e);
   }
   record(e) {
     this.refresh();

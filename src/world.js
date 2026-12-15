@@ -4,7 +4,9 @@ import { Cockpit } from "./cockpit.js";
 import { CinematicRenderer } from "./cinematic.js";
 import { WaterReflection } from "./reflections.js";
 import { orbitalStation } from "./scenery.js";
+import { CityRenderer } from "./city-render.js";
 import { qualityPreset, isHighEndQuality } from "./graphics-quality.js";
+import { Et as islandsForMap, Gi as wrapIslandZ } from "./simulation.js";
 import {
   loadLighting,
   visualAssets,
@@ -17,9 +19,13 @@ import {
   terrainMaterial,
   upgradeSky,
   upgradeWater,
+  waterGridCoordinate,
+  terrainQuality,
   planetTextures,
   nebulaTexture,
 } from "./materials.js";
+
+const EMPTY_ISLANDS = Object.freeze([]);
 
 export class UpgradeRenderer {
   constructor(owner, textures, paintFor) {
@@ -39,6 +45,7 @@ export class UpgradeRenderer {
     shadow.camera.right = shadow.camera.top = 360;
     shadow.camera.near = 1;
     shadow.camera.far = 1800;
+    shadow.camera.updateProjectionMatrix(); // v3.11.0: was left at Three's +/-5 default on Low/Balanced
     // Steep, smooth-shaded terrain needs enough separation at grazing sun
     // angles to avoid self-shadow stippling across individual triangles.
     shadow.bias = -0.00045;
@@ -48,18 +55,40 @@ export class UpgradeRenderer {
     owner.sunLight.intensity = 1.1;
     owner.renderer.shadowMap.enabled = true;
     owner.renderer.shadowMap.type = 2;
+    // v3.10.0: shadow map updates are explicit (once per frame, or
+    // alternate frames on Ultra/adaptive) via needsUpdate in
+    // CinematicRenderer.draw — never implicitly per render pass.
+    owner.renderer.shadowMap.autoUpdate = false;
     this.enemyModels = [];
+    this.shadowFocus = new T.Vector3();
     this.spaceGroup = new T.Group();
     this.spaceBackground = new T.Color(0x02040c);
     this.spaceGroup.visible = false;
     owner.scene.add(this.spaceGroup);
-    this.buildSpace();
+    // Lazy: facade generation is expensive and memory-heavy; only
+    // build the city when City mode is first entered (ensureCity).
+    this.city = null;
+    this.cityMode = false;
+    this.timePreset = null;
+    // v3.10.0: night sky (moon canvas) and Space (planet/nebula
+    // procedural textures) build lazily on first use, not at startup
+    // for every player regardless of mode.
+    this.nightSky = null;
+    this.spaceBuilt = false;
     upgradeSky(owner.sky.material);
     upgradeWater(owner.ocean.material);
     this.configure(owner.settings);
     this.enhanceTerrain();
     this.cinematic = new CinematicRenderer(owner);
     this.reflection = new WaterReflection(owner);
+    // configure() above ran before the reflection existed; size its
+    // targets to the selected tier now (was left at constructor size
+    // until the next settings change).
+    this.reflection.configure(
+      owner.settings.quality,
+      owner.perf?.reflection ?? 1,
+    );
+    if (owner.timePreset) this.applyTimeOfDay(owner.timePreset);
     this.lighting = {};
     loadLighting(owner, (name, environment) => {
       this.lighting[name] = environment;
@@ -78,9 +107,47 @@ export class UpgradeRenderer {
       near: 1,
       far: 90,
     });
+    key.shadow.camera.updateProjectionMatrix();
     key.shadow.normalBias = 0.035;
+    // v3.8.0: procedural concrete hangar floor (the close-up showcase
+    // surface was flat Phong colour). Identified by its shininess.
+    const floorCanvas = document.createElement("canvas");
+    floorCanvas.width = floorCanvas.height = 1024;
+    const fc = floorCanvas.getContext("2d");
+    fc.fillStyle = "#2b3038";
+    fc.fillRect(0, 0, 1024, 1024);
+    for (let i = 0; i < 64000; i++) {
+      const v = hash(i, 91);
+      fc.fillStyle = v > 0.5 ? `rgba(205,216,228,${(v - 0.5) * 0.13})` : `rgba(6,8,10,${(0.5 - v) * 0.18})`;
+      fc.fillRect(hash(i, 92) * 1024, hash(i, 93) * 1024, 2, 2);
+    }
+    fc.strokeStyle = "rgba(10,12,15,0.7)";
+    fc.lineWidth = 3;
+    for (let i = 0; i <= 4; i++) {
+      fc.beginPath();
+      fc.moveTo((i * 1024) / 4, 0); fc.lineTo((i * 1024) / 4, 1024);
+      fc.moveTo(0, (i * 1024) / 4); fc.lineTo(1024, (i * 1024) / 4);
+      fc.stroke();
+    }
+    for (let i = 0; i < 30; i++) {
+      fc.fillStyle = `rgba(8,10,12,${0.06 + hash(i, 94) * 0.14})`;
+      fc.beginPath();
+      fc.ellipse(hash(i, 95) * 1024, hash(i, 96) * 1024,
+        24 + hash(i, 97) * 90, 14 + hash(i, 98) * 54, hash(i, 99) * 3, 0, Math.PI * 2);
+      fc.fill();
+    }
+    const floorTexture = new T.CanvasTexture(floorCanvas);
+    floorTexture.wrapS = floorTexture.wrapT = T.RepeatWrapping;
+    floorTexture.repeat.set(14, 14);
+    floorTexture.colorSpace = T.SRGBColorSpace;
+    floorTexture.anisotropy = 16;
     owner.hangar.scene.traverse((o) => {
       if (o.isMesh) o.receiveShadow = true;
+      if (o.isMesh && o.material?.shininess === 65 && !o.material.map) {
+        o.material.map = floorTexture;
+        o.material.color.setHex(0xffffff);
+        o.material.needsUpdate = true;
+      }
     });
     owner.hangar.scene.environmentIntensity = 0.9;
     const lights = owner.hangar.scene.children.filter(
@@ -93,6 +160,132 @@ export class UpgradeRenderer {
     lights[2].intensity = 0.45;
     owner.hangar.scene.children.find((o) => o.isHemisphereLight).intensity =
       0.65;
+  }
+  // v3.7.0 night sky for atmospheric modes: star points + moon disc,
+  // shown by time-of-day preset; never visible in Space mode.
+  buildNightSky() {
+    const count = 2600;
+    const dummy = new T.Object3D();
+    this.nightStars = new T.InstancedMesh(
+      new T.SphereGeometry(1, 4, 3),
+      new T.MeshBasicMaterial({
+        color: 0xdceaff,
+        transparent: true,
+        opacity: 0,
+        fog: false,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      count,
+    );
+    for (let i = 0; i < count; i++) {
+      const theta = hash(i, 21) * Math.PI * 2;
+      const y = Math.abs(hash(i, 22) * 2 - 1) * 0.98 + 0.02;
+      const r = 4700;
+      const flat = Math.sqrt(Math.max(0, 1 - y * y));
+      dummy.position.set(
+        Math.cos(theta) * flat * r,
+        y * r,
+        Math.sin(theta) * flat * r,
+      );
+      dummy.scale.setScalar(1.2 + Math.pow(hash(i, 23), 2.2) * 3.4);
+      dummy.updateMatrix();
+      this.nightStars.setMatrixAt(i, dummy.matrix);
+    }
+    this.nightStars.frustumCulled = false;
+    // v3.8.0: procedural moon surface (maria + craters) instead of a
+    // flat white disc.
+    const moonCanvas = document.createElement("canvas");
+    moonCanvas.width = 1024;
+    moonCanvas.height = 512;
+    const mc = moonCanvas.getContext("2d");
+    mc.fillStyle = "#d7dde6";
+    mc.fillRect(0, 0, 1024, 512);
+    for (let i = 0; i < 26000; i++) {
+      const v = hash(i, 71);
+      mc.fillStyle = v > 0.5 ? `rgba(255,255,255,${(v - 0.5) * 0.14})` : `rgba(90,100,118,${(0.5 - v) * 0.16})`;
+      mc.fillRect(hash(i, 72) * 1024, hash(i, 73) * 512, 2, 2);
+    }
+    for (let i = 0; i < 26; i++) {
+      mc.fillStyle = `rgba(96,108,128,${0.1 + hash(i, 74) * 0.2})`;
+      mc.beginPath();
+      mc.ellipse(hash(i, 75) * 1024, 60 + hash(i, 76) * 392,
+        30 + hash(i, 77) * 130, 18 + hash(i, 78) * 70, hash(i, 79) * 3, 0, Math.PI * 2);
+      mc.fill();
+    }
+    for (let i = 0; i < 240; i++) {
+      const x = hash(i, 80) * 1024, y = hash(i, 81) * 512;
+      const r = 2 + Math.pow(hash(i, 82), 2) * 22;
+      mc.strokeStyle = "rgba(120,132,150,0.5)";
+      mc.lineWidth = 1.6;
+      mc.beginPath(); mc.arc(x, y, r, 0, Math.PI * 2); mc.stroke();
+      mc.fillStyle = "rgba(100,112,132,0.22)";
+      mc.beginPath(); mc.arc(x, y, r * 0.82, 0, Math.PI * 2); mc.fill();
+    }
+    const moonTexture = new T.CanvasTexture(moonCanvas);
+    moonTexture.colorSpace = T.SRGBColorSpace;
+    moonTexture.anisotropy = 8;
+    this.moon = new T.Mesh(
+      new T.SphereGeometry(120, 48, 32),
+      new T.MeshBasicMaterial({
+        map: moonTexture,
+        color: 0xe8eef7,
+        transparent: true,
+        opacity: 0,
+        fog: false,
+        toneMapped: false,
+      }),
+    );
+    this.moonGlow = new T.Mesh(
+      new T.SphereGeometry(210, 24, 18),
+      new T.MeshBasicMaterial({
+        color: 0x8fb4e0,
+        transparent: true,
+        opacity: 0,
+        fog: false,
+        depthWrite: false,
+        blending: 2, // AdditiveBlending
+        toneMapped: false,
+      }),
+    );
+    this.nightSky = new T.Group();
+    this.nightSky.add(this.nightStars, this.moon, this.moonGlow);
+    this.nightSky.visible = false;
+    this.owner.scene.add(this.nightSky);
+  }
+  // Apply a time-of-day preset to lights/exposure/city/cockpit/clouds.
+  // Space mode passes null and keeps its orbital lighting untouched.
+  applyTimeOfDay(preset) {
+    this.timePreset = preset;
+    const r = this.owner;
+    if (!preset || this.space) {
+      if (this.nightSky) this.nightSky.visible = false;
+      return;
+    }
+    if (!this.nightSky && (preset.starOpacity > 0.01 || preset.moonOpacity > 0.01))
+      this.buildNightSky();
+    this.shadowSun.intensity = preset.shadowIntensity;
+    r.hemisphere.intensity = preset.hemisphereIntensity;
+    r.hemisphere.color.setHex(preset.hemisphereSky);
+    r.hemisphere.groundColor.setHex(preset.hemisphereGround);
+    r.scene.environmentIntensity = preset.environmentIntensity;
+    r.sunLight.intensity = 0.12 + preset.sunIntensity * 0.08;
+    r.renderer.toneMappingExposure = preset.exposure;
+    if (r.sky?.material?.uniforms?.starAmount)
+      r.sky.material.uniforms.starAmount.value = preset.starOpacity;
+    this.city?.setTimeOfDay(preset);
+    this.cockpit?.setTimeOfDay(preset);
+    this.cinematic?.setTimeOfDay(preset);
+    if (this.nightSky) {
+      this.nightSky.visible = preset.starOpacity > 0.01 || preset.moonOpacity > 0.01;
+      this.nightStars.material.opacity = preset.starOpacity;
+      this.moon.material.opacity = preset.moonOpacity;
+      this.moonGlow.material.opacity = preset.moonOpacity * 0.16;
+      const dir = new T.Vector3(...preset.sunDirection).normalize();
+      this.moon.position.copy(dir).multiplyScalar(4400);
+      this.moonGlow.position.copy(this.moon.position);
+    }
+    r.needsRender = true;
   }
   enhanceTerrain() {
     const r = this.owner;
@@ -117,35 +310,113 @@ export class UpgradeRenderer {
     depth.customProgramCacheKey = () => "wrapped-terrain-shadow-v3";
     r.terrain.customDepthMaterial = depth;
     previous.dispose();
+    this.cinematic?.invalidateMaterials();
   }
   configure(settings) {
     this.settings = settings;
+    this.city?.setQuality(this.effectiveCityQuality(settings.quality));
     this.cinematic?.configure(settings);
-    this.reflection?.configure(settings.quality);
+    this.reflection?.configure(settings.quality, this.owner.perf?.reflection ?? 1);
     const r = this.owner,
       preset = qualityPreset(settings.quality),
       high = isHighEndQuality(settings.quality);
     const segments = preset.waterSegments;
     if (segments !== this.waterSegments) {
       r.ocean.geometry.dispose();
-      r.ocean.geometry = new T.PlaneGeometry(16000, 16000, segments, segments);
+      // v3.9.0 concentrated grid: vertices cluster near the flight
+      // corridor (x=0; plane-y=-3000 is world z at the camera, since
+      // the ocean sits at camera.z-3000) so geometric waves resolve
+      // where the player flies instead of aliasing on a uniform
+      // 25-unit Ultra grid. Horizon stays covered to +-8000.
+      const geometry = new T.PlaneGeometry(16000, 16000, segments, segments);
+      const pos = geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        pos.setX(i, waterGridCoordinate(pos.getX(i), 0));
+        pos.setY(i, waterGridCoordinate(pos.getY(i), -3000));
+      }
+      pos.needsUpdate = true;
+      r.ocean.geometry = geometry;
       this.waterSegments = segments;
     }
     r.sky.material.uniforms.detail.value = settings.quality === "low" ? 0 : 1;
-    this.planetClouds.visible = settings.quality !== "low";
-    this.stars.count = preset.stars;
-    r.renderer.shadowMap.enabled = settings.quality !== "low";
-    const size = preset.shadowSize || 2048;
+    terrainQuality.value = settings.quality === "ultra" ? 1 : settings.quality === "high" ? 0.75 : 0;
+    if (this.spaceBuilt) {
+      this.planetClouds.visible = settings.quality !== "low";
+      this.stars.count = preset.stars;
+    }
+    const shadowsWanted = settings.quality !== "low";
+    if (r.renderer.shadowMap.enabled !== shadowsWanted) {
+      r.renderer.shadowMap.enabled = shadowsWanted;
+      // Three.js does not recompile materials for this toggle on its
+      // own: without needsUpdate, Low->High keeps shadow-less
+      // programs and High->Low keeps sampling a frozen shadow map.
+      const refresh = (scene) =>
+        scene?.traverse((o) => {
+          if (o.material) {
+            const mats = Array.isArray(o.material) ? o.material : [o.material];
+            mats.forEach((m) => (m.needsUpdate = true));
+          }
+        });
+      refresh(r.scene);
+      refresh(r.hangar?.scene);
+    }
+    const size = Math.min(r.renderer.capabilities.maxTextureSize || 8192, Math.round((preset.shadowSize || 2048) * (this.owner.perf?.shadow ?? 1)));
     if (this.shadowSun.shadow.mapSize.x !== size) {
       this.shadowSun.shadow.mapSize.set(size, size);
       this.shadowSun.shadow.map?.dispose();
       this.shadowSun.shadow.map = null;
     }
+    // v3.9.0: wider shadow box on High/Ultra (fewer pop-in shadow
+    // boundaries crossing islands) and normalBias scaled to the
+    // shadow texel size so Balanced doesn't peter-pan tree shadows.
+    const extent = isHighEndQuality(settings.quality) ? 520 : 360;
+    const shadowCam = this.shadowSun.shadow.camera;
+    if (shadowCam.right !== extent) {
+      shadowCam.left = shadowCam.bottom = -extent;
+      shadowCam.right = shadowCam.top = extent;
+      shadowCam.updateProjectionMatrix();
+    }
+    this.shadowSun.shadow.normalBias = Math.max(
+      0.08,
+      Math.min(0.4, (extent * 2) / size),
+    );
     this.setVehicle(
       this.space
         ? settings.spacecraft || "xwing"
         : settings.aircraft || "spectre",
     );
+  }
+  // City detail strides follow the adaptive level: at level >=2 the
+  // prop/traffic density drops one tier (buildings/collision geometry
+  // always render in full).
+  effectiveCityQuality(quality) {
+    const level = this.owner.perfLevel || 0;
+    if (level < 2) return quality;
+    return { ultra: "high", high: "balanced", balanced: "low", low: "low" }[
+      quality
+    ] || quality;
+  }
+  // v3.10.0: apply adaptive scales that need renderer work (shadow
+  // map size, reflection target, city density, detail count).
+  // Resolution/cloud-step scales are read per frame elsewhere.
+  applyPerf() {
+    if (!this.settings) return;
+    const preset = qualityPreset(this.settings.quality);
+    const size = Math.min(
+      this.owner.renderer.capabilities.maxTextureSize || 8192,
+      Math.round((preset.shadowSize || 2048) * (this.owner.perf?.shadow ?? 1)),
+    );
+    if (this.shadowSun.shadow.mapSize.x !== size) {
+      this.shadowSun.shadow.mapSize.set(size, size);
+      this.shadowSun.shadow.map?.dispose();
+      this.shadowSun.shadow.map = null;
+    }
+    this.reflection?.configure(
+      this.settings.quality,
+      this.owner.perf?.reflection ?? 1,
+    );
+    this.city?.setQuality(this.effectiveCityQuality(this.settings.quality));
+    this.cinematic?.invalidateMaterials();
   }
   setVehicle(id) {
     if (id === this.id) return;
@@ -164,6 +435,7 @@ export class UpgradeRenderer {
       if (child !== r.hangar.gear) r.hangar.jet.remove(child);
     for (const child of jet.children) {
       const clone = child.clone();
+      clone.rotation.set(0, 0, 0); // hangar shows neutral surfaces
       if (["flame", "innerFlame", "vapour"].includes(clone.name))
         clone.visible = false;
       r.hangar.jet.add(clone);
@@ -179,6 +451,7 @@ export class UpgradeRenderer {
     r.vapour = jet.children.filter((o) => o.name === "vapour");
     r.airbrake = jet.children.find((o) => o.name === "airbrake");
     disposeVehicle(old);
+    this.cinematic?.invalidateMaterials();
     this.cockpit.setVehicle(id);
     r.needsRender = true;
     for (const enemy of this.enemyModels) {
@@ -186,6 +459,7 @@ export class UpgradeRenderer {
       disposeVehicle(enemy);
     }
     this.enemyModels = [];
+    this.shadowFocus = new T.Vector3();
     for (let i = 0; i < 4; i++) {
       const enemyId = this.space
         ? id === "tie"
@@ -219,6 +493,12 @@ export class UpgradeRenderer {
   setOperation(space) {
     const changed = this.space !== space;
     this.space = space;
+    if (space && !this.spaceBuilt) {
+      this.buildSpace();
+      this.spaceBuilt = true;
+      if (this.settings) this.configure(this.settings);
+      this.cinematic?.invalidateMaterials();
+    }
     if (changed)
       this.setVehicle(
         space
@@ -226,29 +506,52 @@ export class UpgradeRenderer {
           : this.settings.aircraft || "spectre",
       );
     const r = this.owner;
-    for (const object of [
-      r.sky,
-      r.ocean,
-      r.terrain,
-      r.peaks,
-      r.shoreline,
-      r.detailMesh,
-      r.cloudMesh,
-    ])
-      object.visible = !space;
+    if (changed) {
+      for (const object of [
+        r.sky,
+        r.ocean,
+        r.terrain,
+        r.peaks,
+        r.shoreline,
+        r.detailMesh,
+        r.cloudMesh,
+      ])
+        object.visible = !space;
+    }
     r.cloudMesh.visible = !space && !this.cinematic?.enabled;
     this.spaceGroup.visible = space;
     r.scene.background = space ? this.spaceBackground : null;
     r.scene.fog.density = space ? 0 : this.fogDensity || 0.00075;
-    this.shadowSun.intensity = space ? 2.2 : 2.0;
-    r.hemisphere.intensity = space ? 0.12 : 0.35;
-    r.scene.environmentIntensity = space ? 0.18 : this.settings?.quality === "ultra" ? 0.5 : 0.38;
-    if (!space && this.lighting?.outdoor)
-      r.scene.environment = this.lighting.outdoor.texture;
-    r.sunLight.intensity = space ? 1.8 : 0.2;
+    // v3.9.0 bug fix: prepare() calls setOperation() every frame, and
+    // these assignments used to stomp the time-of-day preset one frame
+    // after it was applied (night got a 2.0-intensity "moon" and dawn
+    // HDR reflections). Atmospheric lighting is owned by
+    // applyTimeOfDay(); only Space gets legacy values here, and the
+    // per-palette PMREM environment set by setPalette() is never
+    // overwritten with the generic dawn HDR.
+    if (space) {
+      this.shadowSun.intensity = 2.2;
+      r.hemisphere.intensity = 0.12;
+      r.scene.environmentIntensity = 0.18;
+      r.sunLight.intensity = 1.8;
+    } else if (!this.timePreset) {
+      this.shadowSun.intensity = 2.0;
+      r.hemisphere.intensity = 0.35;
+      r.scene.environmentIntensity =
+        this.settings?.quality === "ultra" ? 0.5 : 0.38;
+      r.sunLight.intensity = 0.2;
+      if (this.lighting?.outdoor && !r.scene.environment)
+        r.scene.environment = this.lighting.outdoor.texture;
+    }
     if (space) {
       r.sunLight.position.set(-0.8, 0.45, 0.25).normalize();
       r.sunLight.color.setHex(0xffecd5);
+    }
+    if (changed && space) {
+      if (this.nightSky) this.nightSky.visible = false;
+      r.renderer.toneMappingExposure = 1;
+    } else if (changed && !space && this.timePreset) {
+      this.applyTimeOfDay(this.timePreset);
     }
     r.projectileBatches[0].material.color.set(
       space ? (this.id === "tie" ? 0x63ff84 : 0xff6555) : 0xbeffff,
@@ -256,12 +559,13 @@ export class UpgradeRenderer {
     r.projectileBatches[2].material.color.set(
       space ? (this.id === "tie" ? 0xff6555 : 0x63ff84) : 0xff706f,
     );
-    r.renderer.domElement.setAttribute(
-      "aria-label",
-      space
-        ? "3D space combat with X-wings and TIE fighters"
-        : `3D flight over ${r.mapId}`,
-    );
+    if (changed)
+      r.renderer.domElement.setAttribute(
+        "aria-label",
+        space
+          ? "3D space combat with X-wings and TIE fighters"
+          : `3D flight over ${r.mapId}`,
+      );
   }
   buildSpace() {
     const dummy = new T.Object3D();
@@ -426,13 +730,54 @@ export class UpgradeRenderer {
   prepare(state, deck) {
     const r = this.owner;
     this.enhanceTerrain();
-    if (!this.space) this.fogDensity = r.scene.fog.density || this.fogDensity;
     this.setOperation(state.mission.mode === "space");
+    // Capture after setOperation so leaving Space records the restored
+    // atmospheric density, not the stale pre-Space value.
+    if (!this.space && r.scene.fog.density > 0)
+      this.fogDensity = r.scene.fog.density;
+    // v3.6.0 Neon Canyon: the city replaces the island terrain/detail
+    // (sky, sea, clouds and lighting stay), and only shows in city mode.
+    this.cityMode = state.mission.mode === "city";
+    if (this.cityMode && !this.city) {
+      this.city = new CityRenderer(r.scene);
+      this.city.setQuality(this.effectiveCityQuality(this.settings?.quality));
+      if (this.timePreset) this.city.setTimeOfDay(this.timePreset);
+      this.cinematic?.invalidateMaterials();
+    }
+    if (this.city) this.city.group.visible = this.cityMode && !deck;
+    if (this.cityMode) {
+      r.terrain.visible = false;
+      r.peaks.visible = false;
+      r.shoreline.visible = false;
+      r.detailMesh.visible = false;
+    }
     this.cockpit.group.visible = !deck && this.cockpit.group.visible;
   }
   update(state, cockpit, time) {
     const r = this.owner,
       p = state.player;
+    if (this.cityMode && this.city) this.city.update(state, time);
+    // v3.9.0 water shallows/surf: refresh island coast data (wrapped
+    // z follows the same 3900-unit cycle as the terrain shader).
+    const islandUniform = r.ocean.material.uniforms.islands;
+    if (islandUniform) {
+      const list = this.cityMode ? EMPTY_ISLANDS : islandsForMap(r.mapId);
+      for (let i = 0; i < islandUniform.value.length; i++) {
+        const isl = list[i];
+        if (isl)
+          islandUniform.value[i].set(
+            isl.x,
+            wrapIslandZ(isl.z, state.distance),
+            isl.size,
+            isl.angle,
+          );
+        else islandUniform.value[i].set(0, -99999, 1, 0);
+      }
+    }
+    if (this.nightSky?.visible) this.nightSky.position.copy(r.camera.position);
+    // Sky sphere follows the camera: fixed at origin it gave up to
+    // ~6 degrees of sun/horizon parallax at the corridor edges.
+    r.sky.position.copy(r.camera.position);
     r.sky.material.uniforms.time.value = time;
     this.cockpit.update(state, cockpit);
     r.enemies.visible = false;
@@ -447,7 +792,7 @@ export class UpgradeRenderer {
     this.shadowSun.position
       .copy(r.sunLight.position)
       .multiplyScalar(900)
-      .add(new T.Vector3(p.x, p.y, 0));
+      .add(this.shadowFocus.set(p.x, p.y, 0));
     this.shadowSun.target.position.set(p.x, 0, 0);
     this.shadowSun.target.updateMatrixWorld();
     this.shadowSun.color.copy(r.sunLight.color);
@@ -559,7 +904,10 @@ export class UpgradeRenderer {
       distance: state.distance,
       beforeScene: () =>
         this.reflection.render(
-          !hangar && !this.space && isHighEndQuality(this.settings.quality),
+          !hangar &&
+            !this.space &&
+            (this.owner.perf?.reflection ?? 1) > 0 &&
+            qualityPreset(this.settings.quality).reflectionWidth > 0,
           state,
         ),
     });

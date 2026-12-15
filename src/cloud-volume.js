@@ -55,7 +55,8 @@ function worley(x, y, z, cells) {
       }
   return 1 - Math.min(1, Math.sqrt(nearest));
 }
-export function cloudVolumeData(size = 96) {
+export const CLOUD_VOLUME_SIZE = 128;
+export function cloudVolumeData(size = CLOUD_VOLUME_SIZE) {
   const data = new Uint8Array(size ** 3 * 4);
   for (let z = 0; z < size; z++)
     for (let y = 0; y < size; y++)
@@ -69,14 +70,21 @@ export function cloudVolumeData(size = 96) {
           255;
         data[i + 1] = worley(u, v, w, 8) * 255;
         data[i + 2] =
-          (volumeNoise(u, v, w, 16) * 0.65 + volumeNoise(u, v, w, 32) * 0.35) *
+          (volumeNoise(u, v, w, 16) * 0.5 +
+            volumeNoise(u, v, w, 32) * 0.32 +
+            volumeNoise(u, v, w, 64) * 0.18) *
           255;
         data[i + 3] = 255;
       }
   return data;
 }
 export function cloudVolume() {
-  const texture = new T.Data3DTexture(cloudVolumeData(), 96, 96, 96);
+  const texture = new T.Data3DTexture(
+    cloudVolumeData(),
+    CLOUD_VOLUME_SIZE,
+    CLOUD_VOLUME_SIZE,
+    CLOUD_VOLUME_SIZE,
+  );
   texture.wrapS = texture.wrapT = texture.wrapR = T.RepeatWrapping;
   texture.minFilter = texture.magFilter = T.LinearFilter;
   texture.needsUpdate = true;

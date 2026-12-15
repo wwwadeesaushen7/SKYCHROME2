@@ -405,6 +405,9 @@ function os() {
     history: [],
     processed: [],
     activeRanked: null,
+    // v3.6.0 Neon Canyon best run (null until first completion; old
+    // saves without the field load with the default).
+    cityBest: null,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -459,6 +462,19 @@ function Q(i) {
       typeof i.activeRanked == "string" && i.activeRanked.length < 100
         ? i.activeRanked
         : null),
+    (e.cityBest =
+      i.cityBest &&
+      typeof i.cityBest == "object" &&
+      Number.isFinite(i.cityBest.time) &&
+      i.cityBest.time > 0
+        ? {
+            time: Math.min(3600, Math.round(i.cityBest.time)),
+            score: N(i.cityBest.score),
+            medal: ["gold", "silver", "bronze"].includes(i.cityBest.medal)
+              ? i.cityBest.medal
+              : null,
+          }
+        : null),
     (e.updatedAt = Number.isFinite(Date.parse(i.updatedAt))
       ? new Date(i.updatedAt).toISOString()
       : e.updatedAt),
@@ -509,6 +525,17 @@ function ma(i, e) {
       score: Math.max(N(e.score), a?.score || 0),
       time: a ? Math.min(N(e.time), a.time) : N(e.time),
     };
+  }
+  if (e.mode === "city" && n) {
+    const time = N(e.time, 3600);
+    if (time > 0 && (!s.cityBest || time < s.cityBest.time))
+      s.cityBest = {
+        time,
+        score: N(e.score),
+        medal: ["gold", "silver", "bronze"].includes(e.medal)
+          ? e.medal
+          : null,
+      };
   }
   return (
     e.mode === "ranked" &&
@@ -563,10 +590,17 @@ class Ga {
     return `skychrome-player-v1:${e}`;
   }
   read(e) {
+    this.readFailed = false;
+    this.corruptRaw = null;
+    let raw = null;
     try {
-      const t = this.storage.getItem(this.key(e));
-      if (t) return Q(JSON.parse(t));
+      raw = this.storage.getItem(this.key(e));
+      if (raw) return Q(JSON.parse(raw));
     } catch {
+      // v3.11.0: never let a later persist()/owner switch silently
+      // overwrite a corrupt-but-recoverable save with defaults.
+      this.readFailed = true;
+      this.corruptRaw = raw;
       this.error =
         "Your saved profile could not be read. Import a backup to recover it.";
     }
@@ -587,6 +621,7 @@ class Ga {
     return s;
   }
   persist() {
+    if (this.readFailed) return false;
     try {
       return (
         this.storage.setItem(this.key(), JSON.stringify(this.profile)),
@@ -623,7 +658,7 @@ class Ga {
   }
   switchOwner(e, s) {
     ((this.owner = e || "guest"),
-      (this.profile = s ? Q(s) : this.read(this.owner)),
+      (this.profile = s ? ((this.readFailed = false), Q(s)) : this.read(this.owner)),
       (this.dirty = !1),
       this.persist(),
       this.recoverRanked(),
@@ -651,6 +686,15 @@ class Ga {
     const s = JSON.parse(e);
     if (s.game !== "SKYCHROME")
       throw new Error("Choose a Skychrome player backup.");
+    if (this.readFailed && this.corruptRaw) {
+      try {
+        const backupKey = `${this.key()}:corrupt-backup`;
+        if (!this.storage.getItem(backupKey))
+          this.storage.setItem(backupKey, this.corruptRaw);
+      } catch {}
+    }
+    this.readFailed = false;
+    this.corruptRaw = null;
     this.change(Q(s.profile));
   }
 }

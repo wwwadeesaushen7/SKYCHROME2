@@ -169,13 +169,14 @@ function sharedGrain() {
   return grainTile;
 }
 
-const SURFACE_SIZE = 4096;
-const DETAIL_NORMAL_SIZE = 2048;
+export const SURFACE_TEXTURE_SIZE = 4096;
+export const DETAIL_NORMAL_SIZE = 4096;
+const SURFACE_SIZE = SURFACE_TEXTURE_SIZE;
 const surfaces = new Map();
 // Returns { ground, rock, shore, detailNormal, generationMs, size }.
 // ground/rock are 4096 sRGB with relief height in alpha (as before, used
 // for cavity/wet darkening and bump relief in the terrain shader);
-// detailNormal is a 2048 linear normal map derived from a dedicated
+// detailNormal is a 4096 linear normal map derived from a dedicated
 // fine-detail height field (pebbles, cracks, grain) for triplanar
 // micro-normal perturbation. Only the current map is cached (memory).
 export function surfaceTextures(mapId = "azure") {
@@ -195,7 +196,8 @@ export function surfaceTextures(mapId = "azure") {
       gDetail = expandGrid(makeGrid(29, 713 + seed), 29, size),
       gVein = expandGrid(makeGrid(19, 714 + seed), 19, size),
       gVeinFine = expandGrid(makeGrid(83, 715 + seed), 83, size),
-      gGrain = expandGrid(makeGrid(211, 716 + seed), 211, size);
+      gGrain = expandGrid(makeGrid(211, 716 + seed), 211, size),
+      gMicro = expandGrid(makeGrid(421, 717 + seed), 421, size);
     const strataAmt = pal.strata * (layer ? 1 : 0.35);
     const crackAmt = pal.crack * (layer ? 1 : 0.55);
     for (let y = 0; y < size; y++) {
@@ -205,7 +207,8 @@ export function surfaceTextures(mapId = "azure") {
         rDetail = expandedRow(29, size, y),
         rVein = expandedRow(19, size, y),
         rVeinFine = expandedRow(83, size, y),
-        rGrain = expandedRow(211, size, y);
+        rGrain = expandedRow(211, size, y),
+        rMicro = expandedRow(421, size, y);
       const grainRow = (y & 2047) << 11;
       let o = y * size * 4;
       for (let x = 0; x < size; x++, o += 4) {
@@ -235,6 +238,8 @@ export function surfaceTextures(mapId = "azure") {
         const strataBand = smooth(0.32, 0.68, strata);
         // Pebbles / coarse grains catching the light.
         const pebble = smooth(0.76, 0.94, grains) * (layer ? 0.7 : 0.45);
+        const tMicro = gMicro[rMicro.r0 + x],
+          microField = tMicro + (gMicro[rMicro.r1 + x] - tMicro) * rMicro.fy;
         const micro = grain[grainRow | (x & 2047)] / 255;
 
         let height = layer
@@ -257,11 +262,12 @@ export function surfaceTextures(mapId = "azure") {
           broad * 0.34 +
           height * 0.42 -
           crackClamped * 0.34 * crackAmt +
-          pebble * 0.16;
+          pebble * 0.16 +
+          (microField - 0.5) * 0.14;
         for (let c = 0; c < 3; c++) {
           let col = base[c] + (alt[c] - base[c]) * altMix;
           col += (wet[c] - col) * wetMix;
-          const value = col * light + (grains - 0.5) * 15 + (micro - 0.5) * 10;
+          const value = col * light + (grains - 0.5) * 15 + (micro - 0.5) * 10 + (microField - 0.5) * 18;
           bytes[o + c] = value < 0 ? 0 : value > 255 ? 255 : value;
         }
         // Sparkle glints in snow/ice and pale mineral flecks in rock.
@@ -284,12 +290,14 @@ export function surfaceTextures(mapId = "azure") {
     const gA = expandGrid(makeGrid(9, 731), 9, dSize),
       gB = expandGrid(makeGrid(41, 732), 41, dSize),
       gC = expandGrid(makeGrid(173, 733), 173, dSize),
-      gVein = expandGrid(makeGrid(61, 734), 61, dSize);
+      gVein = expandGrid(makeGrid(61, 734), 61, dSize),
+      gMicro = expandGrid(makeGrid(347, 735), 347, dSize);
     for (let y = 0; y < dSize; y++) {
       const rA = expandedRow(9, dSize, y),
         rB = expandedRow(41, dSize, y),
         rC = expandedRow(173, dSize, y),
-        rVein = expandedRow(61, dSize, y);
+        rVein = expandedRow(61, dSize, y),
+        rMicro = expandedRow(347, dSize, y);
       const grainRow = (y & 2047) << 11;
       let o = y * dSize;
       for (let x = 0; x < dSize; x++, o++) {
@@ -303,9 +311,12 @@ export function surfaceTextures(mapId = "azure") {
           vein = Math.abs(tVein + (gVein[rVein.r1 + x] - tVein) * rVein.fy - 0.5);
         const crack = 1 - smooth(0.01, 0.06, vein);
         const pebble = smooth(0.72, 0.95, c);
+        const tMicro = gMicro[rMicro.r0 + x],
+          microField = tMicro + (gMicro[rMicro.r1 + x] - tMicro) * rMicro.fy;
         dHeight[o] =
-          a * 0.34 + b * 0.3 + c * 0.2 + pebble * 0.16 -
+          a * 0.3 + b * 0.26 + c * 0.18 + pebble * 0.16 -
           crack * 0.3 * pal.crack +
+          microField * 0.14 +
           (grain[grainRow | (x & 2047)] / 255) * 0.06;
       }
     }
@@ -343,6 +354,7 @@ export function surfaceTextures(mapId = "azure") {
     rock: layers[1],
     shore: new T.Color(...pal.shore.map((v) => v / 255)).convertSRGBToLinear(),
     detailNormal: texture(dNormal, dSize, dSize, false),
+    detailNormalSize: dSize,
     generationMs: Math.round(performance.now() - started),
     size,
   };
@@ -359,6 +371,7 @@ export function surfaceTextures(mapId = "azure") {
   return result;
 }
 
+export const terrainQuality = { value: 0 };
 export function terrainMaterial(previous, worldDistance, mapId) {
   const maps = surfaceTextures(mapId);
   const photo = photographicTerrain(mapId);
@@ -383,6 +396,7 @@ export function terrainMaterial(previous, worldDistance, mapId) {
       photoSand: { value: photo.sand },
       photoBlend: photographicBlend,
       detailNormal: { value: maps.detailNormal },
+      terrainQuality,
       // Slope/height/strata/vegetation variation (v3.4), per map.
       vegTint: {
         value: new T.Color(
@@ -440,7 +454,7 @@ export function terrainMaterial(previous, worldDistance, mapId) {
     shader.fragmentShader =
       `uniform sampler2D groundMap; uniform sampler2D rockMap; uniform vec3 shoreColor;
       uniform sampler2D photoRock, photoGround, photoNormal, photoRough, photoSand, detailNormal;uniform float photoBlend;uniform vec3 surfaceTint;
-      uniform vec3 vegTint, highTint; uniform float vegAmount, highAmount, strataAmount;
+      uniform vec3 vegTint, highTint; uniform float vegAmount, highAmount, strataAmount, terrainQuality;
       varying vec3 surfacePosition; varying vec3 surfaceNormal;
       vec4 triplanar(sampler2D tex, vec3 p, vec3 w) {
         return texture2D(tex, p.yz) * w.x + texture2D(tex, p.xz) * w.y + texture2D(tex, p.xy) * w.z;
@@ -458,8 +472,8 @@ export function terrainMaterial(previous, worldDistance, mapId) {
       photoStone=mix(photoStone,photoStoneFine,.34);
       rock.rgb=mix(rock.rgb,photoStone*surfaceTint,photoBlend);
       vec3 photoSoil=mix(texture2D(photoGround,surfacePosition.xz*.07).rgb,texture2D(photoGround,surfacePosition.xz*.019+vec2(.37,.61)).rgb,.3);
-      photoSoil=mix(photoSoil,texture2D(photoGround,surfacePosition.xz*.29+vec2(.11,.83)).rgb,.26);
-      ground.rgb=mix(ground.rgb,photoSoil*surfaceTint*.7,photoBlend);
+      photoSoil=mix(photoSoil,texture2D(photoGround,surfacePosition.xz*.29+vec2(.11,.83)).rgb,.16);
+      ground.rgb=mix(ground.rgb,photoSoil*surfaceTint*.92,photoBlend);
       float cliff = 1. - smoothstep(.52, .86, normalize(surfaceNormal).y);
       vec4 surface = mix(ground, rock, cliff);
       float macroVar = texture2D(groundMap, surfacePosition.xz * .002).a;
@@ -510,7 +524,7 @@ export function terrainMaterial(previous, worldDistance, mapId) {
       vec3 sigmaX = dFdx(-vViewPosition), sigmaY = dFdy(-vViewPosition);
       vec3 r1 = cross(sigmaY, normal), r2 = cross(normal, sigmaX);
       float determinant = dot(sigmaX, r1);
-      normal = normalize(abs(determinant) * normal - sign(determinant) * (dFdx(relief) * r1 + dFdy(relief) * r2));
+      if(abs(determinant)>.000001) normal = normalize(abs(determinant) * normal - sign(determinant) * (dFdx(relief) * r1 + dFdy(relief) * r2));
       vec3 nx=texture2D(photoNormal,surfacePosition.yz*.038).xyz*2.-1.;
       vec3 ny=texture2D(photoNormal,surfacePosition.xz*.038).xyz*2.-1.;
       vec3 nz=texture2D(photoNormal,surfacePosition.xy*.038).xyz*2.-1.;
@@ -530,8 +544,13 @@ export function terrainMaterial(previous, worldDistance, mapId) {
       vec3 dyn2=texture2D(detailNormal,surfacePosition.xz*.11+vec2(.37,.71)).xyz*2.-1.;
       vec3 dzn2=texture2D(detailNormal,surfacePosition.xy*.11+vec2(.37,.71)).xyz*2.-1.;
       detailPerturb+=(vec3(0.,dxn2.x,dxn2.y)*weights.x+vec3(dyn2.x,0.,dyn2.y)*weights.y+vec3(dzn2.x,dzn2.y,0.)*weights.z)*.55;
-      float detailFade=1.-smoothstep(240.,1500.,length(vViewPosition));
+      float detailFade=1.-smoothstep(400.,2400.,length(vViewPosition));
       normal=normalize(normal+mat3(viewMatrix)*detailPerturb*(.16+.42*cliff)*(.35+.65*detailFade));
+      // v3.11.0 High/Ultra specular antialiasing: detail that changes
+      // within a pixel becomes roughness instead of sparkling aliases.
+      if(terrainQuality>0.){vec3 dnX=dFdx(normal);vec3 dnY=dFdy(normal);
+       float variance=min((dot(dnX,dnX)+dot(dnY,dnY))*2.,.18);
+       roughnessFactor=clamp(sqrt(roughnessFactor*roughnessFactor+terrainQuality*variance),.06,1.);}
     `,
     );
   };
@@ -548,51 +567,64 @@ export function upgradeSky(material) {
   Object.assign(material.uniforms, {
     time: { value: 0 },
     detail: { value: 1 },
+    starAmount: { value: 0 },
   });
   material.vertexShader = `varying vec3 skyRay;void main(){skyRay=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
   material.fragmentShader =
     display +
     glslNoise +
     `
-    varying vec3 skyRay; uniform vec3 top,horizon,sunDirection,sunColor; uniform float time,detail;
+    varying vec3 skyRay; uniform vec3 top,horizon,sunDirection,sunColor; uniform float time,detail,starAmount;
     void main(){
       vec3 ray=normalize(skyRay);float altitude=max(ray.y,0.);float mu=dot(ray,sunDirection);
-      vec3 color=mix(horizon,top,pow(smoothstep(0.,.85,altitude),.42));
+      vec3 color=mix(horizon,top,pow(smoothstep(0.,.55,altitude),.6));
       // Rayleigh-style blue deepening overhead, warm aerosol band at the
       // horizon and a two-lobe Mie forward-scatter around the sun.
-      color=mix(color,top*vec3(.82,.9,1.12),smoothstep(.25,.95,altitude)*.45);
-      color+=horizon*vec3(1.05,.82,.58)*pow(1.-altitude,6.)*.32;
+      color=mix(color,top*vec3(.82,.9,1.12),smoothstep(.25,.95,altitude)*.3);
+      color+=horizon*vec3(1.05,.82,.58)*pow(1.-altitude,6.)*.18;
       float mie=.006/pow(max(.02,1.04-1.02*mu),1.25);
       float aureole=.045/pow(max(.015,1.012-1.01*mu),1.6);
-      color+=sunColor*(mie*.6+aureole*.32+pow(max(mu,0.),12.)*.07+pow(max(mu,0.),220.)*.55);
+      color+=sunColor*(mie*.45+aureole*.15+pow(max(mu,0.),24.)*.05+pow(max(mu,0.),420.)*.5);
       if(detail>.5 && ray.y>.025){
         vec2 p=ray.xz/(ray.y+.15)*1.65+vec2(time*.0015,0.);
-        float cirrus=smoothstep(.55,.78,f2(p*vec2(.6,2.8)+f2(p*2.)))*smoothstep(.02,.22,ray.y);
-        float cirrusFine=smoothstep(.58,.82,f2(p*vec2(1.7,6.5)+f2(p*4.7)*1.4))*smoothstep(.03,.3,ray.y);
-        float cirrusWisp=smoothstep(.6,.86,f2(p*vec2(3.9,13.)+f2(p*9.3)*1.8+vec2(time*.004,0.)))*smoothstep(.05,.42,ray.y);
+        float cirrus=smoothstep(.58,.74,f2(p*vec2(.9,4.2)+f2(p*3.)))*smoothstep(.02,.22,ray.y);
+        float cirrusFine=smoothstep(.6,.78,f2(p*vec2(2.6,9.5)+f2(p*6.5)*1.4))*smoothstep(.03,.3,ray.y);
+        float cirrusWisp=smoothstep(.62,.82,f2(p*vec2(5.5,18.)+f2(p*13.)*1.8+vec2(time*.004,0.)))*smoothstep(.05,.42,ray.y);
         vec3 cirrusTint=mix(vec3(.42,.48,.55),sunColor*.85,pow(max(mu,0.),3.)*.75);
-        color=mix(color,cirrusTint,cirrus*.23+cirrusFine*.13+cirrusWisp*.08);
+        color=mix(color,cirrusTint,cirrus*.2+cirrusFine*.14+cirrusWisp*.09);
       }
       // Aerosol horizon haze, warmer toward the sun azimuth.
       vec3 hazeTint=mix(horizon*1.04,sunColor*.92,pow(max(mu,0.),2.5)*.55);
-      color=mix(color,hazeTint,pow(1.-altitude,11.)*.5);
-      float disc=smoothstep(.99994,.999975,mu);color=mix(color,sunColor*5.,disc);
+      color=mix(color,hazeTint,pow(1.-altitude,11.)*.25);
+      // v3.7.0 night stars: hashed cell points, fading near horizon.
+      if(starAmount>.01 && ray.y>.02){
+        vec3 cell=floor(ray*220.);
+        float starHash=fract(sin(dot(cell,vec3(12.9898,78.233,37.719)))*43758.5453);
+        float star=smoothstep(.9985,1.,starHash)*smoothstep(.02,.3,ray.y);
+        float twinkle=.78+.22*sin(time*(1.5+starHash*3.)+starHash*80.);
+        vec3 starTint=mix(vec3(.72,.82,1.),vec3(1.,.86,.68),fract(starHash*17.));
+        color+=starTint*star*starAmount*1.6*twinkle;
+      }
+      float disc=smoothstep(.99997,.99999,mu);color=mix(color,sunColor*3.5,disc);
       gl_FragColor=vec4(displayColor(color),1.);
     }`;
   material.needsUpdate = true;
 }
 
-// v3.5.0 sea: Gerstner-style waves (geometric swell + chop with horizontal
-// crest displacement), analytic slopes for lighting, crest foam/whitecaps,
-// trough-to-crest depth colour and sun glitter. SEA_WAVES mirrors the GLSL
-// constants so Node tests can verify amplitude/wavelength bounds; keep the
-// two in sync. Gameplay water level is unchanged (mean height 0 around the
-// existing ocean plane), so collision/clearance logic is unaffected.
+// v3.9.0 sea: multi-scale Gerstner waves (long swell + chop with
+// horizontal crest displacement), analytic slopes for lighting, crest
+// foam/whitecaps, depth colour with analytic island shallows/surf, sun
+// and moon glitter, and sharp planar reflections (src/reflections.js).
+// SEA_WAVES mirrors the GLSL constants so Node tests can verify
+// amplitude/wavelength bounds; keep the two in sync. Gameplay water
+// level is unchanged (mean height 0 around the existing ocean plane at
+// y=-2, total amplitude < 2 so crests stay at/below y=0), so
+// collision/clearance logic is unaffected.
 export const SEA_WAVES = Object.freeze([
-  Object.freeze({ dir: [0.82, 0.57], wavelength: 460, amplitude: 0.55, speed: 0.62, steepness: 0.55 }),
-  Object.freeze({ dir: [-0.45, 0.89], wavelength: 270, amplitude: 0.34, speed: 0.84, steepness: 0.5 }),
-  Object.freeze({ dir: [0.96, -0.28], wavelength: 150, amplitude: 0.18, speed: 1.18, steepness: 0.42 }),
-  Object.freeze({ dir: [-0.2, -0.98], wavelength: 84, amplitude: 0.09, speed: 1.55, steepness: 0.35 }),
+  Object.freeze({ dir: [0.82, 0.57], wavelength: 380, amplitude: 0.95, speed: 0.85, steepness: 0.55 }),
+  Object.freeze({ dir: [-0.45, 0.89], wavelength: 220, amplitude: 0.58, speed: 1.05, steepness: 0.5 }),
+  Object.freeze({ dir: [0.96, -0.28], wavelength: 120, amplitude: 0.3, speed: 1.45, steepness: 0.42 }),
+  Object.freeze({ dir: [-0.2, -0.98], wavelength: 64, amplitude: 0.15, speed: 1.9, steepness: 0.35 }),
 ]);
 export function seaWaveHeight(x, z, t) {
   let h = 0;
@@ -602,16 +634,35 @@ export function seaWaveHeight(x, z, t) {
   }
   return h;
 }
+// Ocean grid concentration (v3.9.0): the 16000-unit ocean plane used a
+// uniform grid, so even Ultra vertices sat 25 units apart and the
+// geometric waves aliased into invisibility. Remap grid coordinates
+// with a signed power curve so vertices cluster near the flight
+// corridor (x=0, plane-y=-3000 which is world z at the camera) and
+// spread out toward the horizon, where fog hides the coarseness.
+// Monotonic, endpoints fixed, pure for tests.
+export function waterGridCoordinate(u, centre = 0, half = 8000, power = 1.45) {
+  // Piecewise signed-power remap of [-half, half] onto itself,
+  // concentrated at `centre`: each side scales by its own length so
+  // both endpoints stay fixed for any centre inside the range.
+  const clamped = Math.max(-half, Math.min(half, u));
+  if (clamped < centre) {
+    const t = (centre - clamped) / (half + centre);
+    return centre - Math.pow(t, power) * (half + centre);
+  }
+  const t = (clamped - centre) / (half - centre);
+  return centre + Math.pow(t, power) * (half - centre);
+}
 const waves = `
 vec3 gerstner(vec2 p,float t,out vec2 slope,out float crest){
   vec3 disp=vec3(0.);slope=vec2(0.);crest=0.;
   // wave(dir, wavelength, amplitude, speed, steepness) x4 — see SEA_WAVES
   for(int i=0;i<4;i++){
     vec2 dir;float len,amp,spd,steep;
-    if(i==0){dir=vec2(.82,.57);len=460.;amp=.55;spd=.62;steep=.55;}
-    else if(i==1){dir=vec2(-.45,.89);len=270.;amp=.34;spd=.84;steep=.5;}
-    else if(i==2){dir=vec2(.96,-.28);len=150.;amp=.18;spd=1.18;steep=.42;}
-    else{dir=vec2(-.2,-.98);len=84.;amp=.09;spd=1.55;steep=.35;}
+    if(i==0){dir=vec2(.82,.57);len=380.;amp=.95;spd=.85;steep=.55;}
+    else if(i==1){dir=vec2(-.45,.89);len=220.;amp=.58;spd=1.05;steep=.5;}
+    else if(i==2){dir=vec2(.96,-.28);len=120.;amp=.3;spd=1.45;steep=.42;}
+    else{dir=vec2(-.2,-.98);len=64.;amp=.15;spd=1.9;steep=.35;}
     float k=6.2831853/len;
     float phase=k*dot(dir,p)-spd*t;
     float s=sin(phase),c=cos(phase);
@@ -620,10 +671,17 @@ vec3 gerstner(vec2 p,float t,out vec2 slope,out float crest){
     slope+=dir*(amp*k*c);
     crest+=max(s,0.)*amp;
   }
-  crest/=1.16;
+  crest/=1.98;
   return disp;
 }`;
 export function upgradeWater(material) {
+  // Island shallows/surf (v3.9.0): 16 islands as vec4(x, wrappedZ,
+  // size, angle), refreshed per frame by the renderer. The fragment
+  // shader evaluates the same coast function as terrain-shape.js so
+  // turquoise shallows and the animated surf band hug the real coast.
+  material.uniforms.islands = {
+    value: Array.from({ length: 16 }, () => new T.Vector4(0, -99999, 1, 0)),
+  };
   material.vertexShader =
     waves +
     `
@@ -637,7 +695,30 @@ export function upgradeWater(material) {
     `
     varying vec3 vWorld;varying float vCrest;varying vec2 vSlope;
     uniform float time,distance;uniform vec3 eye,waterColor,fogColor,skyColor,sunDirection,sunColor;uniform sampler2D ripple;
+    uniform vec4 islands[16];
     float whash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+    // Coast value matching islandHeight(): >0 land, 0 waterline,
+    // negative open sea (magnitude ~ distance/size). Returns the
+    // largest (closest to land) value over all islands.
+    float coastValue(vec2 p){
+      float best=-10.;
+      for(int i=0;i<16;i++){
+        vec4 isl=islands[i];
+        vec2 d=p-isl.xy;
+        float reach=isl.z*2.6;
+        if(dot(d,d)>reach*reach) continue;
+        float ca=cos(isl.w),sa=sin(isl.w);
+        vec2 local=vec2(ca*d.x-sa*d.y,sa*d.x+ca*d.y);
+        vec2 uv=local/isl.z;
+        float radius=length(vec2(uv.x/1.3,uv.y/1.5));
+        float wobble=1.-smoothstep(.8,1.1,radius);
+        float coast=1.-radius+(sin(local.x*.036+float(i))*.15
+          +cos(local.y*.035+local.x*.012)*.12
+          +sin(local.y*.08-local.x*.053)*.05)*wobble;
+        best=max(best,coast);
+      }
+      return best;
+    }
     void main(){
       vec2 p=vec2(vWorld.x,vWorld.z-distance);float range=length(eye-vWorld);
       float nearDetail=1.-smoothstep(180.,2100.,range);
@@ -646,30 +727,47 @@ export function upgradeWater(material) {
       vec4 c2=texture2D(ripple,p*.13+vec2(time*.03,time*.021));
       vec4 d2=texture2D(ripple,p*.31+vec2(-time*.045,-time*.03));
       vec4 e2=texture2D(ripple,p*.63+vec2(time*.07,-time*.052));
-      vec2 slope=vSlope+(a.rg+b.gr-1.)*(.15*nearDetail+.018)+(c2.rg-.5)*.11*nearDetail+(d2.gr-.5)*.055*nearDetail+(e2.rg-.5)*.03*nearDetail;
+      vec4 f2=texture2D(ripple,p*1.35+vec2(-time*.11,time*.09));
+      vec2 slope=vSlope+(a.rg+b.gr-1.)*(.17*nearDetail+.02)+(c2.rg-.5)*.13*nearDetail+(d2.gr-.5)*.07*nearDetail+(e2.rg-.5)*.04*nearDetail+(f2.rg-.5)*.022*nearDetail;
       vec3 normal=normalize(vec3(-slope.x,1.,-slope.y));vec3 view=normalize(eye-vWorld);
       float fresnel=.02+.98*pow(1.-max(dot(normal,view),0.),5.);
+      // Reflection factor: physical fresnel, lifted slightly so sky,
+      // island and jet reflections read from flight altitude too.
+      float reflectMix=clamp(fresnel*1.25+.05,0.,1.);
       vec3 reflection=mix(fogColor,skyColor,smoothstep(-.05,.65,reflect(-view,normal).y));
       float sss=pow(max(dot(view,-sunDirection),0.),3.)*max(sunDirection.y,0.);
       // Depth colour: dark troughs, turquoise sunlit crests (subsurface).
       vec3 deep=mix(waterColor*(.38+a.b*.18),waterColor*1.1+vec3(.01,.09,.1),sss*.55);
       vec3 shallowTint=waterColor*1.5+vec3(.03,.22,.2);
       deep=mix(deep,shallowTint,clamp(vCrest*.75+sss*.35,0.,1.)*.55);
-      vec3 color=mix(waterColor,reflection,fresnel);
-      color=mix(deep+vec3(.002,.02,.024)*nearDetail,reflection,fresnel);
+      // Island shallows: turquoise shelf fading to deep blue offshore,
+      // plus an animated surf band rolling onto the waterline.
+      float coast=coastValue(vWorld.xz);
+      float shelf=exp(min(coast,0.)*7.5)*smoothstep(-.55,-.3,coast);
+      deep=mix(deep,shallowTint*1.12,shelf*.72);
+      // Sun caustic lace on the shelf, near-detail only.
+      float caustic=pow(max(0.,1.-abs(a.b-b.b)*3.2),6.)*shelf*nearDetail*max(sunDirection.y,0.);
+      deep+=vec3(.05,.09,.08)*caustic;
+      // Surf centred on the real waterline: with the -4.5 seabed
+      // shelf, islandHeight == -2 (water level) at coast ~= -0.064.
+      float surfBand=(1.-smoothstep(.0,.13,abs(coast+.064)))
+        *(.55+.45*sin(time*1.5-coast*46.+a.b*5.));
+      float surf=clamp(surfBand,0.,1.)*(.35+.65*nearDetail);
+      vec3 color=mix(waterColor,reflection,reflectMix);
+      color=mix(deep+vec3(.002,.02,.024)*nearDetail,reflection,reflectMix);
       float nh=max(dot(normal,normalize(view+sunDirection)),0.);
-      float rough=mix(.24,.11,nearDetail),a2=pow(rough,4.);
+      float rough=mix(.2,.09,nearDetail),a2=pow(rough,4.);
       float spec=a2/(3.14159*pow(nh*nh*(a2-1.)+1.,2.));
-      color+=sunColor*min(spec*.018,2.8)*smoothstep(-.05,.12,sunDirection.y);
+      color+=sunColor*min(spec*.02,3.)*smoothstep(-.05,.12,sunDirection.y);
       float sparkle=pow(whash(floor(p*6.5)+floor(time*2.7)),7.);
-      float glitter=pow(nh,320.)*(.25+1.5*sparkle)*nearDetail;
-      color+=sunColor*glitter*1.35*smoothstep(-.02,.14,sunDirection.y);
+      float glitter=pow(nh,340.)*(.3+1.7*sparkle)*nearDetail;
+      color+=sunColor*glitter*1.5*smoothstep(-.02,.14,sunDirection.y);
       // Whitecaps: foam breaks on Gerstner crests, broken up by ripple
       // detail so it streaks instead of forming smooth bands.
-      float crestFoam=smoothstep(.62,.92,vCrest+(a.b-.5)*.34+(c2.b-.5)*.2)*nearDetail;
+      float crestFoam=smoothstep(.6,.9,vCrest+(a.b-.5)*.34+(c2.b-.5)*.2)*nearDetail;
       float rippleFoam=smoothstep(.8,.98,a.b*b.b+c2.b*.22+e2.b*.14)*nearDetail;
-      float foam=clamp(crestFoam*.85+rippleFoam*.4,0.,1.);
-      color=mix(color,vec3(.72,.79,.78),foam*.62);
+      float foam=clamp(crestFoam*.85+rippleFoam*.4+surf*.8,0.,1.);
+      color=mix(color,vec3(.74,.8,.79),foam*.66);
       float haze=1.-exp(-range*range*.000000095);
       vec3 hazeColor=mix(fogColor,skyColor,.38);
       gl_FragColor=vec4(displayColor(mix(color,hazeColor,haze)),1.);

@@ -11,7 +11,7 @@ import { hash } from "./materials.js";
 //   panelNormal  4096x4096 linear tangent-space normal derived (Sobel) from
 //                the same height field that drives albedo/ORM, so grooves,
 //                rivets, chips and weave line up across all three maps.
-//   orm          2048x2048 linear packed ORM: R = ambient occlusion,
+//   orm          4096x4096 linear packed ORM: R = ambient occlusion,
 //                G = roughness, B = metalness. `paintRoughness` is the same
 //                texture object (back-compat alias), so it can be assigned
 //                to aoMap / roughnessMap / metalnessMap simultaneously.
@@ -30,8 +30,8 @@ import { hash } from "./materials.js";
 // into `generationMs`.
 
 const SIZE = 4096;
-const ORM_SIZE = 2048;
-const FIELD = 1024; // weathering field resolution
+const ORM_SIZE = 4096;
+const FIELD = 2048; // weathering field resolution (v3.8: was 1024, upsampled 4x = soft grime)
 const DETAIL = 2048; // chip / scratch field resolution
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -177,7 +177,7 @@ function weatherField() {
 // chip shapes are ragged rather than blobby.
 function chipField(grainTile) {
   const intensity = new Uint8Array(DETAIL * DETAIL);
-  const kind = new Uint8Array(DETAIL * DETAIL);
+  const kind = new Int8Array(DETAIL * DETAIL); // signed grain: primer vs bare metal
   const fields = [
     [11, 201],
     [47, 202],
@@ -371,7 +371,7 @@ for (let bi = 0; bi < BANDS.length; bi++) {
     const grainRow = (y & 1023) << 10;
     const brush = brushRow[y];
     const detailRow = (y >> 1) * DETAIL;
-    const ormRow = (y >> 1) * ORM_SIZE * 4;
+    const ormRow = y * ORM_SIZE * 4;
     let x = 0,
       wp = wr0,
       ai = y * SIZE,
@@ -424,9 +424,9 @@ for (let bi = 0; bi < BANDS.length; bi++) {
           (wTop0 + (weatherWide[wb] - wTop0) * wfy) * 0.00392157;
         const darken =
           (wTop1 + (weatherWide[wb + 1] - wTop1) * wfy) * 0.372549; // /255 * 95
-        // Roughness/AO weather channels are only needed where ORM is
-        // sampled (even pixels); skip their lerps elsewhere.
-        const ormPixel = (x & 1) === 0 && (y & 1) === 0;
+        // v3.7.0: ORM is full 4096 resolution, sampled every pixel so
+        // roughness/AO/metalness line up exactly with albedo/normal.
+        const ormPixel = true;
         const roughDelta = ormPixel
           ? (wTop2 + (weatherWide[wb + 2] - wTop2) * wfy) * 0.686275 - 55
           : 0;
@@ -635,7 +635,7 @@ for (let bi = 0; bi < BANDS.length; bi++) {
         if (walkway > 1) heightV += 0.012;
         height[hi++] = heightV * 65535; // range is safely inside [0,1]
 
-        // --- ORM (point-sampled at 2048 on even pixels) ---
+        // --- ORM (full resolution, every pixel) ---
         if (ormPixel) {
           let ao =
             252 -
@@ -761,8 +761,14 @@ export function airframeTextures() {
   // quantised; it is a soft field), so the 4096 loop only lerps vertically.
   const weatherWide = new Uint8Array(SIZE * FIELD * 4);
   {
-    // SIZE / FIELD = 4 exactly; smoothstep weights for the 4 sub-positions.
-    const sub = [0, 0.15625, 0.5, 0.84375];
+    // v3.11.0: FIELD rose to 2048 in v3.8 but this still expanded 4x,
+    // overwriting rows and retaining only the left half of the field.
+    // Derive the ratio so the sizes can never drift apart again.
+    const ratio = SIZE / FIELD;
+    const sub = Array.from({ length: ratio }, (_, k) => {
+      const x = k / ratio;
+      return x * x * (3 - 2 * x);
+    });
     for (let fy = 0; fy < FIELD; fy++) {
       const srcRow = fy * FIELD * 4;
       let o = fy * SIZE * 4;
@@ -777,7 +783,7 @@ export function airframeTextures() {
           d1 = weather[p1 + 1] - a1,
           d2 = weather[p1 + 2] - a2,
           d3 = weather[p1 + 3] - a3;
-        for (let k = 0; k < 4; k++, o += 4) {
+        for (let k = 0; k < ratio; k++, o += 4) {
           const f = sub[k];
           weatherWide[o] = (a0 + d0 * f) * 255;
           weatherWide[o + 1] = (a1 + d1 * f) * 255;

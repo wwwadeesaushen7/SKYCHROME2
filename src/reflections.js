@@ -1,17 +1,31 @@
 import * as T from "./three.js";
+import { qualityPreset } from "./graphics-quality.js";
+
+// v3.9.0 planar water reflection: Balanced 1280x720, High 1920x1080,
+// Ultra 2560x1440, refreshed every frame on every tier that has it
+// (v3.8 refreshed High on alternate frames, which made reflections
+// judder against the waves). Distortion taps are tighter and the
+// blend stronger so sky/island/jet reflections read sharp, and the
+// sampled colour is lifted to compensate the double display
+// transform (reflection target is tone-mapped, then the water
+// shader applies displayColor again).
 
 export class WaterReflection {
   constructor(owner) {
     this.owner = owner;
     this.camera = new T.PerspectiveCamera();
     this.quality = "high";
-    this.target = new T.WebGLRenderTarget(1280, 768, { type: T.HalfFloatType });
-    this.target.depthTexture = new T.DepthTexture(1280, 768);
-    this.output = new T.WebGLRenderTarget(1280, 768, {
+    // v3.10.1: start at 1x1 and let configure() size targets to the
+    // selected tier before first use — no wrong-size GPU allocation
+    // (and reallocation) during startup on memory-tight GPUs. Final
+    // sizes are exactly the tier presets, unchanged.
+    this.target = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType });
+    this.target.depthTexture = new T.DepthTexture(1, 1);
+    this.output = new T.WebGLRenderTarget(1, 1, {
       type: T.HalfFloatType,
       depthBuffer: false,
     });
-    this.clouds = new T.WebGLRenderTarget(640, 384, {
+    this.clouds = new T.WebGLRenderTarget(1, 1, {
       type: T.HalfFloatType,
       depthBuffer: false,
     });
@@ -38,6 +52,7 @@ export class WaterReflection {
       reflectionMap: { value: this.output.texture },
       reflectionMatrix: { value: this.matrix },
       reflectionStrength: { value: 0 },
+      reflectionDetail: { value: 0 },
     });
     m.vertexShader =
       "uniform mat4 reflectionMatrix;varying vec4 reflectedPosition;\n" +
@@ -47,33 +62,48 @@ export class WaterReflection {
       "vWorld=world.xyz;reflectedPosition=reflectionMatrix*world;",
     );
     m.fragmentShader =
-      "uniform sampler2D reflectionMap;uniform float reflectionStrength;varying vec4 reflectedPosition;\n" +
+      "uniform sampler2D reflectionMap;uniform float reflectionStrength,reflectionDetail;varying vec4 reflectedPosition;\n" +
       m.fragmentShader;
     m.fragmentShader = m.fragmentShader.replace(
       "vec3 color=mix(waterColor",
-      `if(reflectionStrength>.5){
-      vec2 ruv=reflectedPosition.xy/reflectedPosition.w+slope*.07*(.35+nearDetail*.65);
+      `if(reflectionStrength>.5&&reflectedPosition.w>0.){
+      vec2 ruv=reflectedPosition.xy/reflectedPosition.w+slope*.035*(.35+nearDetail*.65);
       float border=smoothstep(0.,.035,ruv.x)*smoothstep(0.,.035,ruv.y)*(1.-smoothstep(.965,1.,ruv.x))*(1.-smoothstep(.965,1.,ruv.y));
-      vec2 spread=vec2(.0025,.001)*(1.+nearDetail);
-      vec3 reflected=texture2D(reflectionMap,clamp(ruv+spread,vec2(.001),vec2(.999))).rgb;
+      vec2 spread=vec2(.0012,.0005)*(1.+nearDetail*.6);
+      vec3 reflected=texture2D(reflectionMap,clamp(ruv,vec2(.001),vec2(.999))).rgb*2.;
+      reflected+=texture2D(reflectionMap,clamp(ruv+spread,vec2(.001),vec2(.999))).rgb;
       reflected+=texture2D(reflectionMap,clamp(ruv-spread,vec2(.001),vec2(.999))).rgb;
       reflected+=texture2D(reflectionMap,clamp(ruv+spread*vec2(-1.,1.),vec2(.001),vec2(.999))).rgb;
       reflected+=texture2D(reflectionMap,clamp(ruv+spread*vec2(1.,-1.),vec2(.001),vec2(.999))).rgb;
-      reflection=mix(reflection,reflected*.25,border*.72);
+      float reflWeight=6.;
+      if(reflectionDetail>.5){vec2 farSpread=spread*(2.+(1.-nearDetail)*2.);
+       reflected+=texture2D(reflectionMap,clamp(ruv+vec2(farSpread.x,0.),vec2(.001),vec2(.999))).rgb;
+       reflected+=texture2D(reflectionMap,clamp(ruv-vec2(farSpread.x,0.),vec2(.001),vec2(.999))).rgb;
+       reflected+=texture2D(reflectionMap,clamp(ruv+vec2(0.,farSpread.y),vec2(.001),vec2(.999))).rgb;
+       reflected+=texture2D(reflectionMap,clamp(ruv-vec2(0.,farSpread.y),vec2(.001),vec2(.999))).rgb;
+       reflected+=texture2D(reflectionMap,clamp(ruv+farSpread,vec2(.001),vec2(.999))).rgb;
+       reflected+=texture2D(reflectionMap,clamp(ruv-farSpread,vec2(.001),vec2(.999))).rgb;
+       reflWeight=12.;}
+      // Reflection target is linear HDR (not tone-mapped); no gamma lift.
+      reflected=max(reflected/reflWeight,vec3(0.))*1.08;
+      reflection=mix(reflection,reflected,border*.92);
     }vec3 color=mix(waterColor`,
     );
     m.needsUpdate = true;
     this.frame = 0;
   }
-  configure(quality) {
+  configure(quality, scale = 1) {
     this.quality = quality;
-    const ultra = quality === "ultra";
-    const w = ultra ? 2560 : 1280,
-      h = ultra ? 1440 : 768;
-    if (this.target.width !== w) {
+    this.owner.ocean.material.uniforms.reflectionDetail.value =
+      quality === "high" || quality === "ultra" ? 1 : 0;
+    const preset = qualityPreset(quality);
+    // Scale is 1 unless the player opted into Auto quality.
+    const w = Math.max(320, Math.round((preset.reflectionWidth || 1280) * scale)),
+      h = Math.max(180, Math.round((preset.reflectionHeight || 720) * scale));
+    if (this.target.width !== w || this.target.height !== h) {
       this.target.setSize(w, h);
       this.output.setSize(w, h);
-      this.clouds.setSize(w / 2, h / 2);
+      this.clouds.setSize(Math.ceil(w * 0.75), Math.ceil(h * 0.75));
     }
   }
   render(enabled, state = {}) {
@@ -81,11 +111,10 @@ export class WaterReflection {
     o.ocean.material.uniforms.reflectionStrength.value = enabled ? 1 : 0;
     this.cloudsActive = enabled;
     if (!enabled) return;
-    if (this.quality !== "ultra" && this.frame++ % 2) return;
     this.frame++;
     const src = o.camera,
       c = this.camera;
-    c.copy(src);
+    c.copy(src, false); // non-recursive: do not clone the cockpit every frame
     this.unclippedProjection.copy(c.projectionMatrixInverse);
     c.position.copy(src.position);
     c.position.y = -4 - src.position.y;
@@ -102,7 +131,8 @@ export class WaterReflection {
     c.lookAt(this.look);
     c.updateMatrixWorld();
     // Oblique near-plane clipping removes underwater geometry from the reflection.
-    const clip = this.plane.clone().applyMatrix4(c.matrixWorldInverse),
+    this.clipPlane = this.clipPlane || new T.Plane();
+    const clip = this.clipPlane.copy(this.plane).applyMatrix4(c.matrixWorldInverse),
       n = clip.normal,
       p = c.projectionMatrix.elements;
     const qx = (Math.sign(n.x) + p[8]) / p[0],
@@ -125,9 +155,8 @@ export class WaterReflection {
     try {
       o.renderer.setRenderTarget(this.target);
       o.renderer.render(o.scene, c);
-      // Reflection and main view share the same light and world transforms.
-      // Reuse this frame's sun shadow instead of drawing every caster twice.
-      o.renderer.shadowMap.autoUpdate = false;
+      // Shadow map: rendered once per frame via needsUpdate in
+      // CinematicRenderer.draw (autoUpdate is off globally).
       const cinematic = o.upgrades.cinematic;
       cinematic.renderClouds(
         c,

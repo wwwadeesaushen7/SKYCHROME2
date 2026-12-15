@@ -7,7 +7,7 @@ import { hash } from "./materials.js";
 //   paint.pattern = { type, colors: [hex, ...] }
 //   type: "camo" | "desert-camo" | "arctic-camo" | "naval" | "aggressor" |
 //         "stealth" | "polished" | "tiger"
-// Returns a 2048x2048 sRGB, repeat-wrapped, mipmapped texture with the
+// Returns a 4096x4096 sRGB, repeat-wrapped, mipmapped texture with the
 // pattern colours baked in, plus panel seams, double rivet rows, screws,
 // access hatches, stencils, roundels/stripes, walkway and anti-glare areas,
 // weathering streaks, paint chips and edge wear — so a patterned jet keeps
@@ -22,7 +22,7 @@ import { hash } from "./materials.js";
 // time is recorded in texture.userData.generationMs and in the exported
 // patternGenerationMs map (keyed the same way as the cache).
 
-export const SKIN_PATTERN_SIZE = 2048;
+export const SKIN_PATTERN_SIZE = 4096;
 export const SKIN_PATTERN_TYPES = [
   "camo",
   "desert-camo",
@@ -170,27 +170,27 @@ function expandedRow(period, size, y) {
 let shared;
 function sharedFields() {
   if (shared) return shared;
-  const grain = new Uint8Array(1024 * 1024);
-  for (let y = 0; y < 1024; y++)
-    for (let x = 0; x < 1024; x++) grain[y * 1024 + x] = hash(x, y, 501) * 255;
+  const grain = new Uint8Array(2048 * 2048);
+  for (let y = 0; y < 2048; y++)
+    for (let x = 0; x < 2048; x++) grain[y * 2048 + x] = hash(x, y, 501) * 255;
   shared = {
     grain,
     blobA: expandGrid(makeGrid(5, 511), 5, SIZE),
     blobB: expandGrid(makeGrid(13, 512), 13, SIZE),
     blobC: expandGrid(makeGrid(37, 513), 37, SIZE),
-    fine: expandGrid(makeGrid(128, 514), 128, SIZE),
+    fine: expandGrid(makeGrid(256, 514), 256, SIZE),
   };
   return shared;
 }
 
-// Panel layout at 2048 (half the airframe layout, same proportions).
+// Panel layout at 4096 (same proportions as the airframe layout).
 const BANDS = [
-  { y0: 0, h: 256, w: 512, off: 0 },
-  { y0: 256, h: 384, w: 256, off: 128 },
-  { y0: 640, h: 192, w: 1024, off: 0 },
-  { y0: 832, h: 448, w: 512, off: 256 },
-  { y0: 1280, h: 320, w: 256, off: 64 },
-  { y0: 1600, h: 448, w: 512, off: 0 },
+  { y0: 0, h: 512, w: 1024, off: 0 },
+  { y0: 512, h: 768, w: 512, off: 256 },
+  { y0: 1280, h: 384, w: 2048, off: 0 },
+  { y0: 1664, h: 896, w: 1024, off: 512 },
+  { y0: 2560, h: 640, w: 512, off: 128 },
+  { y0: 3200, h: 896, w: 1024, off: 0 },
 ];
 
 // Skin render loop as its own function so the JIT can optimise it
@@ -250,19 +250,19 @@ for (let bi = 0; bi < BANDS.length; bi++) {
   const count = SIZE / w;
   for (let py = 0; py < h; py++) {
     const y = band.y0 + py;
-    const v = y * 0.00048828125;
+    const v = y / SIZE;
     const edgeY = Math.min(py, h - 1 - py);
     const rivetDy = Math.min(
-      Math.abs(py - 15),
-      Math.abs(py - 29),
-      Math.abs(py - (h - 16)),
-      Math.abs(py - (h - 30)),
+      Math.abs(py - 30),
+      Math.abs(py - 58),
+      Math.abs(py - (h - 31)),
+      Math.abs(py - (h - 59)),
     );
     const rA = expandedRow(5, SIZE, y),
       rB = expandedRow(13, SIZE, y),
       rC = expandedRow(37, SIZE, y),
-      rFine = expandedRow(128, SIZE, y);
-    const grainRow = (y & 1023) << 10;
+      rFine = expandedRow(256, SIZE, y);
+    const grainRow = (y & 2047) << 11;
     let x = 0,
       o = y * SIZE;
     while (x < SIZE) {
@@ -276,7 +276,7 @@ for (let bi = 0; bi < BANDS.length; bi++) {
       const walkwayY = ph1 > 0.9 && py > h * 0.44 && py < h * 0.57;
       for (let s = 0; s < segLen; s++, x++, o++) {
         const px = pxStart + s;
-        const u = x * 0.00048828125;
+        const u = x / SIZE;
         const edgeX = px < w - 1 - px ? px : w - 1 - px;
         const edge = edgeX < edgeY ? edgeX : edgeY;
 
@@ -290,7 +290,7 @@ for (let bi = 0; bi < BANDS.length; bi++) {
           (1 - camoScale) * 0.5;
         const aF = fFine[rFine.r0 + x],
           fine = aF + (fFine[rFine.r1 + x] - aF) * rFine.fy;
-        const grain = fGrain[grainRow | (x & 1023)];
+        const grain = fGrain[grainRow | (x & 2047)];
 
         // ---------- base pattern colour (scalar, no allocations) ----------
         let r, g, b;
@@ -375,7 +375,7 @@ for (let bi = 0; bi < BANDS.length; bi++) {
         } else if (isPolished) {
           // Bare metal: strong per-panel tone, brushed grain, oxidation
           // blotches, accent cheatline.
-          const brush = (fGrain[grainRow | ((x >> 3) & 1023)] - 128) * 0.09;
+          const brush = (fGrain[grainRow | ((x >> 3) & 2047)] - 128) * 0.09;
           const blend = smooth(0.35, 0.75, blob);
           r = (c0[0] + (c1[0] - c0[0]) * blend) * panelTone + brush;
           g = (c0[1] + (c1[1] - c0[1]) * blend) * panelTone + brush;
@@ -420,8 +420,8 @@ for (let bi = 0; bi < BANDS.length; bi++) {
         }
         // Weathering: mottling, grime near seams, dirt streaks.
         const mottle = 0.92 + fine * 0.16;
-        const seam = edge < 1.6 ? 1 : edge < 4.5 ? (4.5 - edge) / 2.9 : 0;
-        const grimeEdgeT = edge < 34 ? 1 - edge * 0.029412 : 0;
+        const seam = edge < 3.2 ? 1 : edge < 9 ? (9 - edge) / 5.8 : 0;
+        const grimeEdgeT = edge < 68 ? 1 - edge * 0.014706 : 0;
         const streak = smooth(0.62, 0.92, nC * 0.6 + fine * 0.4) * 0.16;
         let darken =
           seam * seamDarken +
@@ -430,20 +430,20 @@ for (let bi = 0; bi < BANDS.length; bi++) {
           (blob - 0.5) * 0.07;
         // Rivets (double rows) and screws.
         let rivet = 0;
-        if (rivetDy < 3.5) {
-          const dx = ((px + 18) % 36) - 18;
+        if (rivetDy < 7) {
+          const dx = ((px + 36) % 72) - 36;
           const d2 = dx * dx + rivetDy * rivetDy;
-          if (d2 < 9) rivet = 1 - d2 / 9;
+          if (d2 < 36) rivet = 1 - d2 / 36;
         }
-        if (edgeX > 11 && edgeX < 34) {
+        if (edgeX > 22 && edgeX < 68) {
           const dxv =
-            px < 34
-              ? Math.abs(px - (px < 22 ? 15 : 29))
-              : Math.abs(px - (px < w - 23 ? w - 30 : w - 16));
-          if (dxv < 3.5) {
-            const dy = ((py + 18) % 36) - 18;
+            px < 68
+              ? Math.abs(px - (px < 44 ? 30 : 58))
+              : Math.abs(px - (px < w - 45 ? w - 59 : w - 31));
+          if (dxv < 7) {
+            const dy = ((py + 36) % 72) - 36;
             const d2 = dxv * dxv + dy * dy;
-            if (d2 < 9) rivet = Math.max(rivet, 1 - d2 / 9);
+            if (d2 < 36) rivet = Math.max(rivet, 1 - d2 / 36);
           }
         }
         darken += rivet * 0.13;
@@ -502,21 +502,21 @@ for (let bi = 0; bi < BANDS.length; bi++) {
         }
         // Roundels + tail band on marked schemes.
         if (markedScheme) {
-          const dx = x - 512,
-            dy = y - 512;
-          if (dx > -72 && dx < 72 && dy > -72 && dy < 72) {
+          const dx = x - 1024,
+            dy = y - 1024;
+          if (dx > -144 && dx < 144 && dy > -144 && dy < 144) {
             const rr = Math.sqrt(dx * dx + dy * dy);
-            if (rr < 64) {
-              const ringR = rr > 46 || rr <= 24 ? accent[0] : 238;
-              const ringG = rr > 46 || rr <= 24 ? accent[1] : 240;
-              const ringB = rr > 46 || rr <= 24 ? accent[2] : 242;
+            if (rr < 128) {
+              const ringR = rr > 92 || rr <= 48 ? accent[0] : 238;
+              const ringG = rr > 92 || rr <= 48 ? accent[1] : 240;
+              const ringB = rr > 92 || rr <= 48 ? accent[2] : 242;
               r = mix(r, ringR, 0.88);
               g = mix(g, ringG, 0.88);
               b = mix(b, ringB, 0.88);
             }
           }
-          if (x > 1816 && x < 1912) {
-            const bandCol = (y >> 6) & 1 ? accent : darkMarking;
+          if (x > 3632 && x < 3824) {
+            const bandCol = (y >> 7) & 1 ? accent : darkMarking;
             r = mix(r, bandCol[0], 0.85);
             g = mix(g, bandCol[1], 0.85);
             b = mix(b, bandCol[2], 0.85);
@@ -524,11 +524,11 @@ for (let bi = 0; bi < BANDS.length; bi++) {
         }
         if (isStealth) {
           // Low-visibility outline roundel.
-          const dx = x - 512,
-            dy = y - 512;
-          if (dx > -72 && dx < 72 && dy > -72 && dy < 72) {
+          const dx = x - 1024,
+            dy = y - 1024;
+          if (dx > -144 && dx < 144 && dy > -144 && dy < 144) {
             const rr = Math.sqrt(dx * dx + dy * dy);
-            if (rr < 64 && rr > 54) {
+            if (rr < 128 && rr > 108) {
               r = mix(r, lightMarking[0], 0.55);
               g = mix(g, lightMarking[1], 0.55);
               b = mix(b, lightMarking[2], 0.55);
@@ -538,7 +538,7 @@ for (let bi = 0; bi < BANDS.length; bi++) {
         // Paint chips revealing primer/metal, clustered by the fine
         // field and concentrated near panel edges; edge wear lightens.
         const chipFieldV = fine * 0.65 + nC * 0.35 + (grain / 255) * 0.12;
-        const chipT = 0.94 - (edge < 9 ? (9 - edge) * 0.016 : 0);
+        const chipT = 0.94 - (edge < 18 ? (18 - edge) * 0.008 : 0);
         if (chipFieldV > chipT && !isPolished) {
           const amt = clamp01((chipFieldV - chipT) * 9);
           const core = grain > 140;
@@ -547,8 +547,8 @@ for (let bi = 0; bi < BANDS.length; bi++) {
           g = mix(g, chipCol[1], amt * 0.9);
           b = mix(b, chipCol[2], amt * 0.9);
         }
-        if (edge < 7) {
-          const wear = (1 - edge * 0.142857) * 0.16 * smooth(0.45, 0.8, fine);
+        if (edge < 14) {
+          const wear = (1 - edge * 0.0714285) * 0.16 * smooth(0.45, 0.8, fine);
           r = mix(r, 205, wear);
           g = mix(g, 209, wear);
           b = mix(b, 212, wear);
@@ -578,7 +578,12 @@ export function skinPatternTexture(paint) {
     paint.id != null
       ? String(paint.id)
       : `${type}|${JSON.stringify(pattern.colors || [])}|${paint.body || ""}|${paint.accent || ""}`;
-  if (cache.has(key)) return cache.get(key);
+  if (cache.has(key)) {
+    const hit = cache.get(key);
+    cache.delete(key);
+    cache.set(key, hit); // LRU touch
+    return hit;
+  }
 
   const started = performance.now();
   const { colors, accent } = paletteFor(paint, type);
@@ -637,5 +642,15 @@ export function skinPatternTexture(paint) {
   texture.userData.patternType = type;
   patternGenerationMs.set(key, generationMs);
   cache.set(key, texture);
+  // v3.8.0: cap the cache — each 4096 skin is ~85 MiB with mips, so
+  // browsing every finish must not retain gigabytes. Evicted textures
+  // are disposed; a jet still wearing one keeps its GPU upload until
+  // the material changes, and re-selecting regenerates it.
+  while (cache.size > 4) {
+    const oldest = cache.keys().next().value;
+    cache.get(oldest)?.dispose?.();
+    cache.delete(oldest);
+    patternGenerationMs.delete(oldest);
+  }
   return texture;
 }

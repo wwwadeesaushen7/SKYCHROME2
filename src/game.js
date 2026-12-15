@@ -5,6 +5,7 @@ import {
   vehicleSilhouette,
 } from "./fleet.js";
 import { SPACE_MISSIONS, updateSpaceFlight } from "./space.js";
+import { CITY_MISSION, CITY_CHECKPOINTS, citySegmentHit } from "./city.js";
 import { UpgradeRenderer } from "./world.js";
 import { createCannonBuffers } from "./cannon-audio.js";
 import {
@@ -18,76 +19,53 @@ import { distantHeight } from "./terrain-shape.js";
 import { airframeTextures } from "./airframe-textures.js";
 import { skinPatternTexture } from "./skin-patterns.js";
 import { CombatEffects } from "./combat-effects.js";
-import { fpvCameraPose } from "./cockpit.js";
+import { fpvCameraPose, headLookFor } from "./cockpit.js";
+import {
+  TIME_OF_DAY,
+  TIME_OF_DAY_ORDER,
+  normalizeTimeOfDay,
+  timeOfDayPreset,
+  blendHex,
+} from "./time-of-day.js";
 import {
   GRAPHICS_QUALITY,
   normalizeQuality,
   defaultQuality,
+  migrateQuality,
   isHighEndQuality,
+  ADAPTIVE_LEVELS,
+  createAdaptiveController,
 } from "./graphics-quality.js";
 import { MeshDepthMaterial, MeshStandardMaterial } from "./three.js";
+import {
+  probeWebGL,
+  createRendererWithFallback,
+  classifyInitError,
+  initErrorGuidance,
+  formatDiagnostics,
+  attachContextLossHandlers,
+} from "./gl-init.js";
 import "./upgrades.css";
 import {
-  S as fi,
-  m as Pe,
-  W as mi,
-  P as gi,
-} from "./vendor/three-renderer-jLOrZHEk.js";
-import {
-  S as Tt,
-  ac as vi,
-  c6 as yt,
-  ad as bt,
-  I as wt,
-  ae as xt,
-  bZ as Ts,
-  C as B,
-  V as he,
-  c7 as yi,
-  f as bi,
-  c8 as de,
-  v as Ke,
-  z as kt,
-  G as Mt,
-  c9 as ie,
-  i as F,
-  D as qt,
-  ca as St,
-  l as wi,
-  cb as xi,
-  j as J,
-  aB as je,
-  cc as Ls,
-  cd as ge,
-  ce as is,
-  cf as ki,
-  cg as He,
-  ch as zs,
-  ci as Cs,
-  P as Is,
-  cj as Ps,
-  ck as gt,
-  cl as Ue,
-  cm as Oe,
-  cn as ds,
-  co as Mi,
-  cp as Kt,
-  k as Vt,
-  cq as Si,
-  aq as Ei,
-  bV as Ri,
-  cr as Yt,
-  cs as Ai,
-  B as $i,
-  ct as Wt,
-  cu as Ti,
-  cv as Li,
-  cw as _t,
-  cx as us,
-  by as zi,
-  cy as Ci,
-  cz as Ii,
-} from "./vendor/three-core-DKvSsDks.js";
+  ShaderChunk as fi, mergeGeometries as Pe, WebGLRenderer as mi,
+  PMREMGenerator as gi, SRGBColorSpace as Tt, ClampToEdgeWrapping as vi,
+  DataTexture as yt, RepeatWrapping as bt, LinearFilter as wt,
+  LinearMipmapLinearFilter as xt, CubeTexture as Ts, Color as B,
+  Vector3 as he, CanvasTexture as yi, LinearSRGBColorSpace as bi,
+  Float32BufferAttribute as de, ShaderMaterial as Ke, BufferGeometry as kt,
+  BufferAttribute as Mt, DynamicDrawUsage as ie, Mesh as F, DoubleSide as qt,
+  Shape as St, Vector2 as wi, ShapeGeometry as xi, MeshBasicMaterial as J,
+  PlaneGeometry as je, InstancedBufferAttribute as Ls, InstancedMesh as ge,
+  Object3D as is, MeshLambertMaterial as He, Scene as zs, FogExp2 as Cs,
+  PerspectiveCamera as Is, HemisphereLight as Ps, DirectionalLight as gt,
+  MeshPhongMaterial as Ue, CylinderGeometry as Oe, RingGeometry as ds,
+  CircleGeometry as Mi, Group as Kt, BoxGeometry as Vt, Raycaster as Si,
+  Plane as Ei, ACESFilmicToneMapping as Ri, TorusGeometry as Yt,
+  IcosahedronGeometry as Ai, BackSide as $i, SphereGeometry as Wt,
+  MeshStandardMaterial as Ti, MeshPhysicalMaterial as Li,
+  ExtrudeGeometry as _t, ConeGeometry as us, AdditiveBlending as zi,
+  LineSegments as Ci, LineBasicMaterial as Ii,
+} from "./three.js";
 (function () {
   const e = document.createElement("link").relList;
   if (e && e.supports && e.supports("modulepreload")) return;
@@ -254,7 +232,7 @@ function sa(i = "azure") {
 }
 function ia() {
   if (pe.has("waves")) return pe.get("waves");
-  const i = 256,
+  const i = 512,
     e = new Float32Array(i * i),
     s = new Uint8Array(i * i * 4);
   for (let o = 0; o < i; o++)
@@ -283,8 +261,8 @@ function ia() {
 }
 function aa() {
   if (pe.has("cloud")) return pe.get("cloud");
-  const i = 256,
-    e = 128,
+  const i = 512,
+    e = 256,
     s = new Uint8Array(i * e * 4),
     t = [
       [0.22, 0.42, 0.17, 0.23],
@@ -516,7 +494,8 @@ function ga(i, e, s) {
   const t = [],
     n = [],
     o = [],
-    r = [];
+    r = [],
+    endFade = [];
   for (const l of i) {
     const d = ee + 1,
       u = new Map(),
@@ -584,6 +563,13 @@ function ga(i, e, s) {
       if ((M.push(m.at(-1)), M.length < 3)) continue;
       const $ = t.length / 3;
       let z = 0;
+      // v3.9.0: fade alpha at open chain ends (closed loops keep
+      // full alpha through the seam).
+      let totalLength = 0;
+      for (let k = 1; k < M.length; k++)
+        totalLength += Math.hypot(M[k].x - M[k - 1].x, M[k].z - M[k - 1].z);
+      const closed =
+        Math.hypot(M[0].x - M.at(-1).x, M[0].z - M.at(-1).z) < 2;
       for (let k = 0; k < M.length; k++) {
         const T = M[k],
           L = M[Math.max(0, k - 1)],
@@ -593,15 +579,20 @@ function ga(i, e, s) {
           me = (O.x - L.x) / j;
         k && (z += Math.hypot(T.x - L.x, T.z - L.z));
         for (const se of [-1, 1]) {
-          const oe = T.x + _ * se * 19,
-            Re = T.z + me * se * 19;
+          const oe = T.x + _ * se * 12,
+            Re = T.z + me * se * 12;
           (t.push(
             l.x + l.cos * oe + l.sin * Re,
             be + 0.06,
             -l.sin * oe + l.cos * Re,
           ),
             n.push(z / 14, (se + 1) / 2),
-            o.push(l.z));
+            o.push(l.z),
+            endFade.push(
+              closed
+                ? 1
+                : Math.max(0, Math.min(1, Math.min(z, totalLength - z) / 28)),
+            ));
         }
         if (k) {
           const se = $ + (k - 1) * 2,
@@ -615,6 +606,7 @@ function ga(i, e, s) {
   (a.setAttribute("position", new de(t, 3)),
     a.setAttribute("uv", new de(n, 2)),
     a.setAttribute("islandZ", new de(o, 1)),
+    a.setAttribute("endFade", new de(endFade, 1)),
     a.setIndex(r));
   const c = new Ke({
       toneMapped: !1,
@@ -627,13 +619,15 @@ function ga(i, e, s) {
         time: { value: 0 },
         shallow: { value: new B(s?.shallow || 4368032) },
       },
-      vertexShader: `uniform float worldDistance;uniform float time;attribute float islandZ;varying vec2 vUv;varying float vDepth;void main(){vUv=uv;vec3 p=position;p.z+=mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.;float edge=abs(uv.y*2.-1.);p.y+=.42+.38*sin(time*1.25+uv.x*.9-edge*4.2);vec4 mv=modelViewMatrix*vec4(p,1.);vDepth=-mv.z;gl_Position=projectionMatrix*mv;}`,
+      vertexShader: `uniform float worldDistance;uniform float time;attribute float islandZ;attribute float endFade;varying vec2 vUv;varying float vDepth;varying float vEnd;void main(){vUv=uv;vEnd=endFade;vec3 p=position;p.z+=mod(mod(islandZ+worldDistance+3400.,${ae}.0)+${ae}.0,${ae}.0)-3400.;float edge=abs(uv.y*2.-1.);p.y+=.78+.22*sin(time*1.25+uv.x*.9-edge*4.2);vec4 mv=modelViewMatrix*vec4(p,1.);vDepth=-mv.z;gl_Position=projectionMatrix*mv;}`,
       fragmentShader:
         zt +
-        "uniform float time;uniform vec3 shallow;varying vec2 vUv;varying float vDepth;void main(){float edge=abs(vUv.y*2.-1.);float fade=(1.-edge)*(1.-edge);float wash=.6+.4*sin(vUv.x*3.+time*1.4-edge*22.);float foam=(1.-smoothstep(.01,.12,edge))*wash;float alpha=max(fade*.18,foam*.5)*(1.-smoothstep(600.,2000.,vDepth));if(alpha<.005)discard;gl_FragColor=vec4(displayColor(mix(shallow,vec3(.85,.9,.88),foam*.85)),alpha);}",
+        "uniform float time;uniform vec3 shallow;varying vec2 vUv;varying float vDepth;varying float vEnd;void main(){float edge=abs(vUv.y*2.-1.);float fade=(1.-edge)*(1.-edge);float wash=.6+.4*sin(vUv.x*3.+time*1.4-edge*22.);float foam=(1.-smoothstep(.01,.12,edge))*wash;float alpha=max(fade*.18,foam*.5)*(1.-smoothstep(600.,2000.,vDepth))*vEnd;if(alpha<.005)discard;gl_FragColor=vec4(displayColor(mix(shallow,vec3(.85,.9,.88),foam*.85)),alpha);}",
     }),
     h = new F(a, c);
-  return ((h.frustumCulled = !1), h);
+  // v3.9.0: order within the transparent pass, after blob shadow /
+  // trails but before clouds, so surf foam layers correctly.
+  return ((h.frustumCulled = !1), (h.renderOrder = 2), h);
 }
 class va {
   constructor(e) {
@@ -762,7 +756,7 @@ class va {
         (this.trails.geometry.setDrawRange(0, Math.max(0, this.count - 1) * 12),
         (this.trails.geometry.attributes.position.needsUpdate = !0),
         (this.trails.geometry.attributes.opacity.needsUpdate = !0)),
-      (this.shadow.visible = a && s !== "low" && e.clearance < 100),
+      (this.shadow.visible = a && s !== "low" && e.clearance < 100 && e.mission.mode !== "city"),
       this.shadow.visible)
     ) {
       const h = this.shadow.geometry.attributes.position;
@@ -863,7 +857,7 @@ function ya(i, e) {
           : spot.kind === "pine"
             ? spot.size * 1.35
             : spot.size * 1.12;
-      dummy.position.set(spot.x, spot.y - 0.18, spot.z);
+      dummy.position.set(spot.x, spot.y - 0.18 - (spot.slope || 0) * spot.size * 0.17, spot.z);
       dummy.rotation.set(spot.leanX, spot.rotationY, spot.leanZ);
       dummy.scale.set(spot.size, heightScale, spot.size * spot.squash);
       colour.setHex(16777215).multiplyScalar(spot.tint);
@@ -871,7 +865,7 @@ function ya(i, e) {
       if (i === "caldera" && spot.kind === "pine") colour.multiplyScalar(0.72);
     } else {
       const m = spot.size * 0.62;
-      dummy.position.set(spot.x, spot.y + m * 0.32, spot.z);
+      dummy.position.set(spot.x, spot.y + m * 0.1 - (spot.slope || 0) * spot.size * 0.1, spot.z);
       dummy.rotation.set(spot.leanX * 4, spot.rotationY, 0.25 + spot.leanZ * 4);
       dummy.scale.set(spot.size, m, spot.size * 0.85);
       colour.setHex(rockTint).multiplyScalar(spot.tint);
@@ -1334,6 +1328,9 @@ class Ma {
       (this.mapId = "azure"),
       (this.settings = s),
       (this.resolutionScale = 1),
+      (this.perf = ADAPTIVE_LEVELS[0]),
+      (this.perfLevel = 0),
+      (this.adaptive = createAdaptiveController()),
       (this.particles = []),
       (this.dummy = new is()),
       (this.direction = new he()),
@@ -1342,16 +1339,41 @@ class Ma {
       (this.aimPlane = new Ei(new he(0, 0, 1), 240)),
       (this.aimResult = new he()),
       (this.needsRender = !0),
-      (this.renderer = new mi({
-        antialias: !0,
-        alpha: !1,
-        powerPreference: "high-performance",
-        stencil: !1,
+      (this.contextLost = !1),
+      // v3.10.1: probe first (probe context released immediately),
+      // then create the real context through a retry ladder. Fallbacks
+      // only engage if the preferred context fails; quality tier
+      // parameters are never changed by this.
+      (this.glProbe = probeWebGL(() => document.createElement("canvas"))),
+      (this.glInit = createRendererWithFallback({
+        createCanvas: () => document.createElement("canvas"),
+        createRenderer: (canvas, context, attempt) =>
+          new mi({
+            canvas,
+            context,
+            antialias: attempt.attributes.antialias,
+            alpha: attempt.attributes.alpha,
+            stencil: attempt.attributes.stencil,
+            powerPreference: attempt.attributes.powerPreference,
+            failIfMajorPerformanceCaveat:
+              attempt.attributes.failIfMajorPerformanceCaveat,
+          }),
       })),
+      (this.renderer = this.glInit.renderer),
+      (this.glDiagnostics = this.glInit.diagnostics),
+      (this.glFallbackUsed = this.glInit.fallbackUsed
+        ? this.glInit.attempt.label
+        : null),
+      (this.shaderErrors = []),
+      (this.renderer.debug.onShaderError = (gl, program, vs, fs) => {
+        const log = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs)].filter(Boolean).join("\n");
+        this.shaderErrors.push(log);
+        console.error("SKYCHROME shader error", log);
+      }),
       this.renderer.setClearColor(10736856),
       (this.renderer.outputColorSpace = Tt),
       (this.renderer.toneMapping = Ri),
-      (this.renderer.toneMappingExposure = 1.0),
+      (this.renderer.toneMappingExposure = 0.95),
       e.appendChild(this.renderer.domElement),
       this.renderer.domElement.setAttribute(
         "aria-label",
@@ -1387,7 +1409,7 @@ class Ma {
       (this.gates = new ge(
         new Yt(13, 0.105, 4, 40),
         new J({ color: 11849380, toneMapped: !1 }),
-        6,
+        12,
       )),
       this.gates.instanceMatrix.setUsage(ie),
       (this.gates.frustumCulled = !1),
@@ -1425,7 +1447,7 @@ class Ma {
       (this.particleMesh = new ge(
         new Ai(0.5, 0),
         new J({ vertexColors: !1 }),
-        100,
+        512, // Ultra particle budget; was 100, silently dropping sparks
       )),
       this.particleMesh.instanceMatrix.setUsage(ie),
       (this.particleMesh.frustumCulled = !1),
@@ -1436,11 +1458,45 @@ class Ma {
       )));
     const n = this.renderer.getContext(),
       o = n.getExtension("WEBGL_debug_renderer_info");
-    ((this.softwareRenderer = o
-      ? /swiftshader|llvmpipe|software/i.test(
-          n.getParameter(o.UNMASKED_RENDERER_WEBGL),
-        )
-      : !1),
+    ((this.softwareRenderer =
+      this.glDiagnostics.softwareRenderer ||
+      (o
+        ? /swiftshader|llvmpipe|software|basic render/i.test(
+            n.getParameter(o.UNMASKED_RENDERER_WEBGL),
+          )
+        : !1)),
+      // v3.10.1: GPU context loss (driver reset, common on integrated
+      // graphics after heavy load) — pause rendering, show an overlay,
+      // and offer a clean reload on restore instead of a frozen canvas.
+      attachContextLossHandlers(this.renderer.domElement, {
+        onLost: () => {
+          this.contextLost = !0;
+          let overlay = this.container.querySelector(".context-lost-overlay");
+          if (!overlay) {
+            overlay = document.createElement("div");
+            overlay.className = "context-lost-overlay";
+            overlay.setAttribute("role", "alert");
+            overlay.innerHTML =
+              "<strong>Graphics context lost — restoring…</strong><small>Your GPU driver reset. If this does not clear in a few seconds, reload the page.</small>";
+            this.container.appendChild(overlay);
+          }
+          overlay.classList.remove("hidden");
+        },
+        onRestored: () => {
+          // Three.js resources (programs, buffers, textures) do not
+          // reliably survive a context restore in this build; a clean
+          // reload is the safe recovery and preserves saves/settings.
+          const overlay = this.container.querySelector(
+            ".context-lost-overlay",
+          );
+          if (overlay) {
+            overlay.innerHTML =
+              '<strong>Graphics restored.</strong><small>Reload to rebuild the 3D scene cleanly — your progress and settings are saved.</small><button class="secondary-button" type="button">Reload flight systems</button>';
+            overlay.querySelector("button").onclick = () =>
+              location.reload();
+          }
+        },
+      }),
       (this.resizeObserver = new ResizeObserver(() => this.resize())),
       this.resizeObserver.observe(e),
       this.applySettings(s),
@@ -1631,37 +1687,47 @@ class Ma {
       this.camera.updateProjectionMatrix(),
       (this.needsRender = !0));
   }
-  adapt(e) {
+  // v3.10.0 Auto quality: frame-time controller steps internal
+  // scales (resolution/cloud steps/reflection/shadow/detail) inside
+  // the selected tier to hold ~60 FPS, with hysteresis. Level 0 is
+  // the tier exactly as selected; the floor keeps >=60% resolution.
+  adaptFrame(frameMs) {
     if (this.settings.adaptiveResolution !== !0) {
-      ((this.fastSamples = 0),
-        this.resolutionScale !== 1 &&
-          ((this.resolutionScale = 1), this.resize()));
+      if (this.perfLevel !== 0) this.setPerfLevel(0);
       return;
     }
-    e < 52 && this.resolutionScale > 0.5
-      ? ((this.resolutionScale = Math.max(
-          0.5,
-          this.resolutionScale * (e < 28 ? 0.72 : 0.86),
-        )),
-        this.resize(),
-        (this.fastSamples = 0))
-      : e > 58
-        ? ((this.fastSamples = (this.fastSamples || 0) + 1),
-          this.fastSamples >= 18 &&
-            this.resolutionScale < 1 &&
-            ((this.resolutionScale = Math.min(1, this.resolutionScale + 0.05)),
-            this.resize(),
-            (this.fastSamples = 0)))
-        : (this.fastSamples = 0);
+    const level = this.adaptive.update(frameMs);
+    if (level !== this.perfLevel) this.setPerfLevel(level);
+  }
+  setPerfLevel(level) {
+    this.perfLevel = level;
+    this.perf = ADAPTIVE_LEVELS[level];
+    this.resolutionScale = this.perf.resolution;
+    this.resize();
+    const detail = Math.round(
+      (Be[this.settings.quality] || Be.low).detailCount * this.perf.detail,
+    );
+    setDetailCount(this.detailMesh, detail);
+    this.upgrades?.applyPerf();
+  }
+  adapt(e) {
+    // Legacy FPS-based entry (kept for compatibility): convert to a
+    // frame-time sample for the controller.
+    if (e > 0) this.adaptFrame(1000 / e);
   }
   applySettings(e) {
+    const timeChanged =
+      this.settings?.timeOfDay !== normalizeTimeOfDay(e.timeOfDay);
     this.upgrades?.configure(e);
     const s =
       this.settings?.quality !== e.quality ||
       this.settings?.adaptiveResolution !== e.adaptiveResolution;
     ((this.settings = { ...e }),
-      (s || e.adaptiveResolution !== !0) &&
-        ((this.resolutionScale = 1), (this.fastSamples = 0)));
+      s &&
+        (this.adaptive.reset(),
+        (this.perfLevel = 0),
+        (this.perf = ADAPTIVE_LEVELS[0]),
+        (this.resolutionScale = 1)));
     const t = this.jet.userData.metal,
       n = isHighEndQuality(e.quality) ? Zt().panelNormal : null;
     (t.normalMap !== n && ((t.normalMap = n), (t.needsUpdate = !0)),
@@ -1675,13 +1741,24 @@ class Ma {
         t.color.set(paint.pattern ? "#ffffff" : paint.body);
       })(),
       this.jet.userData.accent.color.set(At(e.finish).accent),
-      setDetailCount(this.detailMesh, (Be[e.quality] || Be.low).detailCount),
+      setDetailCount(this.detailMesh, Math.round((Be[e.quality] || Be.low).detailCount * (this.perf?.detail ?? 1))),
       (this.cloudMesh.count = (Be[e.quality] || Be.low).clouds),
       this.resize());
+    // v3.7.0: changing time of day applies immediately (no reload),
+    // except in Space mode where the orbital look is untouched.
+    if (timeChanged && this.palette && this.palette !== "space")
+      this.setPalette(this.palette, this.mapId);
   }
   setPalette(e, s = "azure") {
+    this.palette = e;
     const t = Ye(s),
       n = e === "sunset" && t.id === "azure";
+    // v3.7.0 time of day: Morning/Day/Night blend over the theatre
+    // palette for every atmospheric mode. Space ("space" palette) is
+    // excluded and keeps its orbital lighting.
+    const preset =
+      e === "space" ? null : timeOfDayPreset(this.settings?.timeOfDay);
+    this.timePreset = preset;
     if (this.mapId !== t.id) {
       for (const c of [
         this.terrain,
@@ -1696,41 +1773,67 @@ class Ma {
                 o.geometry?.dispose();
                 o.material?.dispose();
                 o.customDepthMaterial?.dispose();
+                o.dispose?.(); // InstancedMesh GPU buffers
               })
             : (c.geometry.dispose(), c.material.dispose()));
       ((this.mapId = t.id), this.buildIslands());
     }
-    const o = n ? 5006729 : t.sky,
-      r = n ? 14464413 : t.horizon;
+    const blend = preset ? preset.paletteBlend : 0;
+    const o = preset
+        ? blendHex(n ? 5006729 : t.sky, preset.skyTop, blend)
+        : n
+          ? 5006729
+          : t.sky,
+      r = preset
+        ? blendHex(n ? 14464413 : t.horizon, preset.horizon, blend)
+        : n
+          ? 14464413
+          : t.horizon,
+      fogHex = preset ? blendHex(t.fog, preset.fogColor, blend) : t.fog,
+      waterHex = preset ? blendHex(t.water, preset.waterTint, blend * 0.8) : t.water;
     (this.sky.material.uniforms.top.value.setHex(o),
       this.sky.material.uniforms.horizon.value.setHex(r),
-      this.sunLight.color.setHex(n ? 16761751 : t.sun),
-      this.sunLight.position.set(...t.sunDirection).normalize(),
-      n &&
+      this.sunLight.color.setHex(
+        preset ? preset.sunColor : n ? 16761751 : t.sun,
+      ),
+      this.sunLight.position
+        .set(...(preset ? preset.sunDirection : t.sunDirection))
+        .normalize(),
+      !preset &&
+        n &&
         ((this.sunLight.position.y = 0.18), this.sunLight.position.normalize()),
       this.sky.material.uniforms.sunDirection.value
         .copy(this.sunLight.position)
         .normalize(),
       this.sky.material.uniforms.sunColor.value.copy(this.sunLight.color),
-      this.hemisphere.groundColor.setHex(t.ground),
-      this.scene.fog.color.setHex(t.fog),
-      (this.scene.fog.density = t.density),
-      this.ocean.material.uniforms.waterColor.value.setHex(t.water),
-      this.ocean.material.uniforms.fogColor.value.setHex(t.fog),
+      this.hemisphere.groundColor.setHex(
+        preset ? preset.hemisphereGround : t.ground,
+      ),
+      this.scene.fog.color.setHex(fogHex),
+      (this.scene.fog.density =
+        t.density * (preset ? preset.fogDensityScale : 1)),
+      this.ocean.material.uniforms.waterColor.value.setHex(waterHex),
+      this.ocean.material.uniforms.fogColor.value.setHex(fogHex),
       this.ocean.material.uniforms.skyColor.value.setHex(o),
       this.cloudMesh.material.color.setHex(
-        this.mapId === "caldera" ? 16766653 : 16777215,
+        preset
+          ? preset.cloudTint
+          : this.mapId === "caldera"
+            ? 16766653
+            : 16777215,
       ),
       this.terrain.material.uniforms.sunDirection.value.copy(
         this.sky.material.uniforms.sunDirection.value,
       ),
       this.terrain.material.uniforms.sunColor.value.copy(this.sunLight.color));
-    const a = t.id + (n ? "-sunset" : "");
+    const a =
+      t.id + (n ? "-sunset" : "") + (preset ? "-" + preset.id : "");
     if (!this.reflections.has(a)) {
       const c = ra({
         ...t,
         sky: o,
         horizon: r,
+        ground: preset ? preset.hemisphereGround : t.ground,
         sun: this.sunLight.color.getHex(),
         sunDirection: this.sunLight.position.toArray(),
       });
@@ -1742,6 +1845,9 @@ class Ma {
         `3D flight over ${t.name}`,
       ),
       (this.needsRender = !0));
+    // Lights/exposure/city/cockpit/clouds follow the preset; Space
+    // passes null and is left alone.
+    this.upgrades?.applyTimeOfDay(preset);
   }
   burst(e, s, t, n = 22, o = !1, r = !1) {
     !o &&
@@ -1840,7 +1946,9 @@ class Ma {
         ? 0
         : (r && e.invincible > 0.45 ? 0.025 : 0) +
           (e.flight.buffet || 0) * 0.055 +
-          Math.max(0, (e.flight.load || 1) - 3.5) * 0.009,
+          Math.max(0, (e.flight.load || 1) - 3.5) * 0.009 +
+          // Engine vibration through the airframe (spool + burner).
+          (o ? 0.0022 + (e.flight.spool ?? 0.68) * 0.0035 + burner * 0.004 : 0),
       d = Math.sin(t * 90) * shk,
       u = this.camera.aspect < 1.2;
     o
@@ -1848,10 +1956,24 @@ class Ma {
           // v3.5.0 FPV: screen rotates with the jet (default on, toggle in
           // Flight settings). The cockpit group is a camera child, so the
           // dash/HUD stay fixed to the pilot while the world rolls.
+          // Head lean into the turn, smoothed so it feels like a neck,
+          // not a snap; disabled by reduceMotion.
+          const headTarget = headLookFor(a, {
+            reduceMotion: this.settings.reduceMotion,
+            load: e.flight.load || 1,
+          });
+          const headBlend = 1 - Math.exp(-Math.max(s, 0.001) * 5);
+          this.headLook = this.headLook || { yaw: 0, pitch: 0, lean: 0, sink: 0 };
+          for (const k of ["yaw", "pitch", "lean", "sink"])
+            this.headLook[k] += (headTarget[k] - this.headLook[k]) * headBlend;
           const pose = fpvCameraPose(a, {
             enabled: this.settings.fpvRoll !== !1,
-            shakeX: d,
-            shakeY: Math.sin(t * 83) * shk * 0.8,
+            // v3.9.0: two lower-frequency components instead of a
+            // single 90 Hz buzz — airframe vibration, not a jitter.
+            shakeX: (Math.sin(t * 47) + Math.sin(t * 31) * 0.6) * shk * 0.62,
+            shakeY: (Math.sin(t * 41) + Math.sin(t * 59) * 0.5) * shk * 0.5,
+            vehicleId: this.jet.userData.vehicleId,
+            head: this.headLook,
           });
           this.camera.position.set(pose.position.x, pose.position.y, pose.position.z);
           if (pose.rotation)
@@ -1881,9 +2003,38 @@ class Ma {
             37,
           ),
           this.camera.lookAt(a.x, a.y + 3, -180));
+    // v3.9.0: chase camera must not clip inside city towers. Pull it
+    // toward the player until the segment player->camera is clear.
+    if (!o && !n && e.mission.mode === "city" && e.buildings) {
+      for (let i = 0; i < 6; i++) {
+        const hit = citySegmentHit(
+          e.buildings,
+          { x: a.x, y: a.y, distance: e.distance },
+          {
+            x: this.camera.position.x,
+            y: this.camera.position.y,
+            distance: e.distance - this.camera.position.z,
+          },
+          { x: 1.2, y: 1.2 },
+        );
+        if (!hit) break;
+        const f = Math.max(0.12, hit.fraction * 0.85);
+        this.camera.position.set(
+          a.x + (this.camera.position.x - a.x) * f,
+          a.y + (this.camera.position.y - a.y) * f,
+          this.camera.position.z * f,
+        );
+        this.camera.lookAt(a.x, a.y + 3, -180);
+      }
+    }
+    // v3.9.0: FPV gets a wider pilot FOV (62 base, more in portrait
+    // where horizontal FOV collapses); chase/hangar keep 53.
+    const fovBase = o
+      ? 62 + Math.max(0, 1 - this.camera.aspect) * 16
+      : 53;
     const p = this.settings.reduceMotion
-        ? 53
-        : 53 +
+        ? fovBase
+        : fovBase +
           Math.max(0, Math.min(1, (e.speed - 90) / 80)) * 3.5 +
           burner * 3,
       v = pt(this.camera.fov, p, s * 3);
@@ -1935,12 +2086,24 @@ class Ma {
             : Math.sin(e.time * (b.frequency || 1) + b.phase) * 0.25,
         ),
         h.updateMatrix(),
-        this.enemies.setMatrixAt(m, h.matrix),
-        this.enemies.setColorAt(m, xa.setHex(b.ace ? 16765329 : 16777215)));
+        this.enemies.setMatrixAt(m, h.matrix));
     }
-    ((this.enemies.instanceMatrix.needsUpdate = !0),
-      this.enemies.count && (this.enemies.instanceColor.needsUpdate = !0));
-    const y = [0, 0, 0];
+    // Enemy instance colours only change when the ace mix changes:
+    // skip the setColorAt + full colour-buffer upload otherwise.
+    const colourSig =
+      e.enemies.length * 16 +
+      e.enemies.reduce((n, b) => n + (b.ace ? 1 : 0), 0);
+    if (colourSig !== this.enemyColourSig) {
+      this.enemyColourSig = colourSig;
+      e.enemies.forEach((b, m) =>
+        this.enemies.setColorAt(m, xa.setHex(b.ace ? 16765329 : 16777215)),
+      );
+      if (this.enemies.instanceColor)
+        this.enemies.instanceColor.needsUpdate = !0;
+    }
+    this.enemies.instanceMatrix.needsUpdate = !0;
+    const y = this.projectileCounts || (this.projectileCounts = [0, 0, 0]);
+    y[0] = y[1] = y[2] = 0;
     for (const m of e.bullets) {
       const b = m.missile ? 1 : 0;
       (h.position.set(m.x, m.y, m.z),
@@ -3632,7 +3795,7 @@ function Ua({
     updateAccountStatus: w,
   };
 }
-import { DEFAULT_KEYS as Jt, normalizeKeys as qa } from "./controls.js";
+import { DEFAULT_KEYS as Jt, normalizeKeys as qa, isBindableKey } from "./controls.js";
 const at = (i, e, s) => Math.max(e, Math.min(s, Number.isFinite(i) ? i : e)),
   xs = Object.freeze({
     sensitivity: 1,
@@ -4239,11 +4402,29 @@ const Ms = {
     } catch {}
   },
   Vs = Jt,
+  // GPU name for diagnostics only; it never changes the selected tier.
+  gpuRendererName = (() => {
+    try {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+      if (!gl) return "";
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "";
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      return String(name || "");
+    } catch {
+      return "";
+    }
+  })(),
+  hardwareInfo = {
+    deviceMemory: navigator.deviceMemory,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    gpuRenderer: gpuRendererName,
+    mobile: matchMedia?.("(pointer: coarse)").matches && navigator.maxTouchPoints > 0,
+    screenPixels: screen.width * screen.height * (window.devicePixelRatio || 1) ** 2,
+  },
   Za = {
-    quality: defaultQuality({
-      deviceMemory: navigator.deviceMemory,
-      hardwareConcurrency: navigator.hardwareConcurrency,
-    }),
+    quality: defaultQuality(hardwareInfo),
     adaptiveResolution: !1,
     volume: 0.35,
     muted: !1,
@@ -4252,6 +4433,7 @@ const Ms = {
     musicVolume: 0.4,
     reduceMotion: !1,
     fpvRoll: !0,
+    timeOfDay: "day",
     assist: !0,
     finish: "arctic",
     aircraft: "spectre",
@@ -4265,7 +4447,16 @@ if (!AIRCRAFT.some((v) => v.id === E.aircraft)) E.aircraft = "spectre";
 if (!SPACECRAFT.some((v) => v.id === E.spacecraft)) E.spacecraft = "xwing";
 E.adaptiveResolution = E.adaptiveResolution === !0;
 E.fpvRoll = E.fpvRoll !== !1;
-E.quality = normalizeQuality(E.quality, Za.quality);
+E.timeOfDay = normalizeTimeOfDay(E.timeOfDay);
+{
+  // v3.8.0 one-time quality migration: settings saved before Ultra
+  // existed kept the old Balanced/Low default forever, so returning
+  // players never saw the sharper tiers (blurry sky report).
+  const migrated = migrateQuality(E, hardwareInfo);
+  E.quality = migrated.quality;
+  E.qualityVersion = migrated.qualityVersion;
+  E.adaptiveResolution = migrated.adaptiveResolution;
+}
 const P = new Ga();
 let ot = P.profile.history,
   x = Ct[we(P.profile) - 1],
@@ -4330,7 +4521,7 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.5.0</span></div></section>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.0</span></div></section>
   <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
@@ -4351,9 +4542,10 @@ g("#app").innerHTML = `
     </section>
     <aside class="mission-panel" id="mission-panel">
       <div id="briefing-panel"><div class="panel-heading"><span class="eyebrow">FLIGHT BRIEFING</span><span class="panel-number">01 — 03</span></div><h2>Choose your horizon.</h2><p class="panel-subtitle">One aircraft. Endless possibilities.</p>
-        <div class="flight-mode-tabs" role="group" aria-label="Game mode"><button data-flight-mode="campaign" class="selected" aria-pressed="true">Campaign</button><button data-flight-mode="ranked" aria-pressed="false">Ranked</button><button data-flight-mode="quick" aria-pressed="false">Quick flight</button><button data-flight-mode="space" aria-pressed="false">Space</button></div><div id="mode-content"></div>
+        <div class="flight-mode-tabs" role="group" aria-label="Game mode"><button data-flight-mode="campaign" class="selected" aria-pressed="true">Campaign</button><button data-flight-mode="ranked" aria-pressed="false">Ranked</button><button data-flight-mode="quick" aria-pressed="false">Quick flight</button><button data-flight-mode="space" aria-pressed="false">Space</button><button data-flight-mode="city" aria-pressed="false">City</button></div><div id="mode-content"></div>
         <div id="quick-missions" class="mission-list hidden" role="group" aria-label="Choose mission">${as.map((i, e) => `<button class="mission-card ${e === 0 ? "selected" : ""}" data-mission="${i.id}" aria-pressed="${e === 0}"><span class="mission-thumb thumb-${i.id}">${A(e === 0 ? "mountain" : e === 1 ? "target" : "plane")}</span><span class="mission-card-text"><strong>${i.name}</strong><small>${i.type}</small></span><span class="mission-radio"></span></button>`).join("")}<div class="theatre-selector" role="group" aria-label="Choose map"><span class="eyebrow">SELECT THEATRE · 4 MAPS</span><div class="theatre-grid">${Ve.map((i) => `<button class="theatre-card theatre-${i.id}" data-map="${i.id}" aria-pressed="${i.id === Ie}"><i></i><strong>${i.name}</strong><small>${i.tag}</small></button>`).join("")}</div></div></div>
         <div class="briefing-detail"><div class="mission-meta"><span class="difficulty" id="difficulty">ROOKIE</span><span id="mission-duration">${A("clock")} 3 MIN</span></div><p id="mission-description">${x.description}</p><div class="objectives-preview" id="objectives-preview"><span>${A("target")} 4 hostiles</span><span class="gate-icon">◎ <span>5 flight gates</span></span></div></div>
+        <div class="time-selector" id="time-selector" role="group" aria-label="Time of day"><span class="eyebrow">TIME OF DAY</span><div class="time-options">${TIME_OF_DAY_ORDER.map((i) => `<button class="time-option ${E.timeOfDay === i ? "selected" : ""}" data-time="${i}" aria-pressed="${E.timeOfDay === i}"><strong>${TIME_OF_DAY[i].label}</strong><small>${i === "morning" ? "Golden sunrise" : i === "day" ? "Bright daylight" : "Moonlight & neon"}</small></button>`).join("")}</div><small class="time-note">Applies to Campaign, Ranked, Quick flight and City. Space keeps its orbital look.</small></div>
         <div class="aircraft-card"><div class="aircraft-card-top"><span class="eyebrow">YOUR AIRCRAFT</span><button id="aircraft-button">Customize ${A("chevron")}</button></div><div class="aircraft-details"><span class="aircraft-outline">${A("plane")}</span><div><strong>F/A–27 Spectre</strong><small>TWIN-ENGINE · MULTIROLE</small></div><span class="aircraft-tier">01</span></div></div>
         <button class="launch-button" id="launch-button"><span>${A("plane")} Launch mission</span>${A("arrow")}</button><p class="launch-note"><span class="live-dot"></span> Launches in fullscreen · Progress autosaves</p>
       </div>
@@ -4367,7 +4559,7 @@ g("#app").innerHTML = `
   </section>
   <footer><span>DESIGNED FOR THE LOVE OF FLIGHT.</span><span class="footer-message">${A("headphones")} Headphones on. World off.</span><span>SKYCHROME <b>©</b> ${new Date().getFullYear()}</span></footer>
 </main>
-<dialog id="modal"><div id="modal-body"></div></dialog>
+<dialog id="modal" aria-labelledby="modal-title"><div id="modal-body"></div></dialog>
 <div class="toast" id="toast" role="status"></div>
 `;
 const cs = Xa({
@@ -4420,13 +4612,13 @@ function Js() {
   const i = E.quality[0].toUpperCase() + E.quality.slice(1),
     e = Math.round((R?.resolutionScale ?? 1) * 100);
   return E.adaptiveResolution
-    ? `${i} preset · Automatic resolution: ${e}%`
-    : `${i} preset · Fixed resolution: 100%`;
+    ? `Auto quality on · ${i} ceiling · currently ${e}% resolution (level ${R?.perfLevel ?? 0}) · ${Ht} FPS`
+    : `${i} preset · Fixed resolution: 100% · ${Ht} FPS`;
 }
 function Qs() {
   const i = Math.round((R?.resolutionScale ?? 1) * 100);
   g("#quality-badge").textContent =
-    `${E.quality.toUpperCase()} · ${E.adaptiveResolution ? `AUTO ${i}%` : "FIXED"}`;
+    `${E.quality.toUpperCase()} · ${E.adaptiveResolution ? `AUTO ${i}%` : "FIXED"} · ${Ht} FPS`;
   const e = g("#graphics-status");
   e && (e.textContent = Js());
 }
@@ -4438,6 +4630,8 @@ function Qa() {
     ));
 }
 function ne(i) {
+  if (document.fullscreenElement && !document.fullscreenElement.contains(g("#toast")))
+    document.fullscreenElement.append(g("#toast"));
   ((g("#toast").textContent = i),
     g("#toast").classList.add("show"),
     clearTimeout(Es),
@@ -4452,6 +4646,7 @@ function ze(i) {
 }
 function Se(i) {
   let e =
+    (i === CITY_MISSION.id ? CITY_MISSION : null) ||
     SPACE_MISSIONS.find((o) => o.id === i) ||
     as.find((o) => o.id === i) ||
     Ct.find((o) => o.id === i) ||
@@ -4477,21 +4672,27 @@ function Se(i) {
       ? `${String(x.level).padStart(2, "0")} — 100`
       : Te === "ranked"
         ? "RP LADDER"
-        : "FREE SORTIES"),
+        : Te === "city"
+          ? "CITY RUN"
+          : "FREE SORTIES"),
     (g("#difficulty").textContent = x.difficulty),
     (g("#difficulty").className = `difficulty ${i}`),
     (g("#mission-duration").innerHTML =
       `${A("clock")} ${x.duration ? `${Math.floor(x.duration / 60)} MIN LIMIT` : "NO LIMIT"}`),
     (g("#mission-description").textContent = x.description),
     (g("#objectives-preview").innerHTML =
-      i === "free"
-        ? `<span>${A("shield")} Peaceful airspace</span>`
-        : `<span>${A("target")} ${x.kills} hostiles</span>${x.rings ? `<span class="gate-icon">◎ <span>${x.rings} flight gates</span></span>` : ""}`),
+      Te === "city"
+        ? `<span class="gate-icon">◎ <span>${x.rings} checkpoints</span></span><span>${A("target")} ${x.kills} city patrols</span><span>${A("trophy")} Gold 2:05 · Silver 2:25 · Bronze 2:50</span>`
+        : i === "free"
+          ? `<span>${A("shield")} Peaceful airspace</span>`
+          : `<span>${A("target")} ${x.kills} hostiles</span>${x.rings ? `<span class="gate-icon">◎ <span>${x.rings} flight gates</span></span>` : ""}`),
     (g("#region-label").textContent = x.region),
     (g(".weather span").textContent =
       x.mode === "space"
         ? "ORBITAL SECTOR · INERTIAL THRUSTERS"
-        : Ye(x.mapId).weather),
+        : x.mode === "city"
+          ? `${TIME_OF_DAY[E.timeOfDay].label.toUpperCase()} · DOWNTOWN CANYON · WIND 6 KT`
+          : `${TIME_OF_DAY[E.timeOfDay].label.toUpperCase()} · ${Ye(x.mapId).weather}`),
     document.querySelectorAll("[data-map]").forEach((o) => {
       (o.classList.toggle("selected", o.dataset.map === Ie),
         o.setAttribute("aria-pressed", o.dataset.map === Ie));
@@ -4509,6 +4710,7 @@ function Se(i) {
     g("#view-ranks") && (g("#view-ranks").onclick = _s),
     cs.update(x, P.profile));
   updateVehicleUI();
+  updateTimeUI();
   document.body.classList.toggle("space-operation", Te === "space");
   if (Te === "space") {
     g("#mode-content").innerHTML =
@@ -4517,11 +4719,18 @@ function Se(i) {
       .querySelectorAll("[data-space-mission]")
       .forEach((b) => (b.onclick = () => Se(b.dataset.spaceMission)));
   }
+  if (Te === "city") {
+    const best = P.profile.cityBest;
+    g("#mode-content").innerHTML =
+      `<div class="mode-summary city-summary"><small>CITY CHECKPOINT RUN · 24 CHECKPOINTS · HOSTILE PATROLS</small><strong>Neon Canyon</strong><p>Thread the checkpoints between the towers — bank left, bank right, dive to the streets, climb over the rooftops. Hostile city patrols hunt you along the course: shoot them down for +650 each, but being shot down ends the run. Buildings are solid and a missed checkpoint costs +4 seconds.</p><p>${best ? `Best run: <strong>${Math.floor(best.time / 60)}:${String(best.time % 60).padStart(2, "0")}</strong>${best.medal ? ` · ${best.medal[0].toUpperCase() + best.medal.slice(1)} medal` : ""} · ${best.score.toLocaleString()} pts` : "No completed run yet. Medals: gold 2:05 · silver 2:25 · bronze 2:50."}</p></div>`;
+  }
 }
 function ei(i) {
   Se(
-    i === "space"
-      ? "space-patrol"
+    i === "city"
+      ? CITY_MISSION.id
+      : i === "space"
+        ? "space-patrol"
       : i === "campaign"
         ? `campaign-${we(P.profile)}`
         : i === "ranked"
@@ -4548,6 +4757,7 @@ function Ze(i) {
     g("#reticle").classList.toggle("hidden", i !== "playing"),
     g("#touch-controls").classList.toggle("hidden", i !== "playing"),
     g("#lead-marker").classList.add("hidden"),
+    i !== "playing" && g("#target-marker").classList.add("hidden"),
     g("#scan-marker").classList.add("hidden"),
     g("#ground-warning").classList.add("hidden"),
     g("#flight-warning").classList.add("hidden"),
@@ -4594,7 +4804,7 @@ async function es() {
     (Qt = !1),
     x.mode === "ranked" && P.beginRanked($t),
     f.reset(x, x.seed || 127),
-    (f.contract = x.id === "free" ? null : Ki(Gt)),
+    (f.contract = x.id === "free" || x.mode === "city" ? null : Ki(Gt, Math.random, x)),
     (Gt = f.contract?.id || Gt),
     f.start(),
     R.reset(),
@@ -4631,7 +4841,9 @@ async function es() {
           ? "You are cleared for free flight. Enjoy the view."
           : x.mode === "ranked"
             ? "Ranked sortie active · AI opponents · Good hunting."
-            : x.level
+            : x.mode === "city"
+              ? "Neon Canyon · Follow the gold checkpoint — buildings are solid."
+              : x.level
               ? `LEVEL ${x.level} · Cleared for takeoff.`
               : "Mission active. Good hunting, Spectre."
         : "Fullscreen unavailable. Your flight is ready in this window.",
@@ -4721,7 +4933,8 @@ function ni(i) {
             score: f.score,
             kills: f.kills,
             rings: f.ringsCollected,
-            time: Math.round(f.time),
+            time: Math.round(f.cityEffectiveTime || f.time),
+            medal: f.cityMedal?.id || null,
             health: f.health,
             result: i,
           }));
@@ -4764,12 +4977,16 @@ function oi(i) {
         ? "Objectives secured. The horizon is yours."
         : i.reason === "Mid-air collision"
           ? "Both aircraft were destroyed on impact. Keep separation from hostiles."
-          : i.reason === "Terrain impact" || i.reason === "Water impact"
-            ? "Your aircraft struck the surface. Watch your altitude and pull up earlier."
+          : i.reason === "Building impact"
+            ? "Your aircraft struck a building. Thread the gaps between the towers and bank earlier for the next checkpoint."
+            : i.reason === "City street impact"
+              ? "Your aircraft struck the street. Keep some altitude in reserve on the low runs."
+              : i.reason === "Terrain impact" || i.reason === "Water impact"
+                ? "Your aircraft struck the surface. Watch your altitude and pull up earlier."
             : i.reason === "Aircraft lost"
               ? "Your aircraft took critical damage. Take another shot."
               : "The operation window has closed. Fly again to complete your objectives.",
-      `${x.mode === "ranked" ? `<div class="progress-result">${e.rp >= 0 ? "+" : ""}${e.rp} RP · ${De(P.profile.rankPoints).name} · ${P.profile.rankPoints} RP</div>` : e.stars ? `<div class="progress-result">${"★".repeat(e.stars)}${"☆".repeat(3 - e.stars)} · Level ${x.level} complete</div>` : ""}${e.rewards.map((s) => `<div class="reward-toast"><i style="--swatch:${s.body};--accent:${s.accent}">${A("plane")}</i><span>NEW SKIN UNLOCKED<strong>${s.name}</strong></span></div>`).join("")}${f.contractBonus ? `<div class="contract-result">${f.contract.name} completed · +${f.contractBonus} bonus points</div>` : ""}<div class="result-stats"><div><strong>${f.score.toLocaleString()}</strong><small>POINTS</small></div><div><strong>${f.kills}</strong><small>HOSTILES</small></div><div><strong>${f.ringsCollected}</strong><small>GATES</small></div></div>${i.won && x.level && x.level < 100 ? `<button class="launch-button" id="next-level-button"><span>Next level · ${x.level + 1}</span>${A("arrow")}</button>` : ""}<button class="${i.won && x.level && x.level < 100 ? "secondary-button" : "launch-button"}" id="retry-button"><span>${A("reset")} Fly again</span>${A("arrow")}</button><button class="text-button" id="result-deck">Return to flight deck</button>`,
+      `${x.mode === "city" && i.won ? `<div class="progress-result">${f.cityMedal ? `🏅 ${f.cityMedal.name} medal · ` : ""}${Math.floor((f.cityEffectiveTime || f.time) / 60)}:${String(Math.floor((f.cityEffectiveTime || f.time) % 60)).padStart(2, "0")} effective time${f.cityPenalty ? ` (incl. +${f.cityPenalty}s missed-checkpoint penalty)` : ""}${P.profile.cityBest ? ` · Best ${Math.floor(P.profile.cityBest.time / 60)}:${String(P.profile.cityBest.time % 60).padStart(2, "0")}` : ""}</div>` : x.mode === "ranked" ? `<div class="progress-result">${e.rp >= 0 ? "+" : ""}${e.rp} RP · ${De(P.profile.rankPoints).name} · ${P.profile.rankPoints} RP</div>` : e.stars ? `<div class="progress-result">${"★".repeat(e.stars)}${"☆".repeat(3 - e.stars)} · Level ${x.level} complete</div>` : ""}${e.rewards.map((s) => `<div class="reward-toast"><i style="--swatch:${s.body};--accent:${s.accent}">${A("plane")}</i><span>NEW SKIN UNLOCKED<strong>${s.name}</strong></span></div>`).join("")}${f.contractBonus ? `<div class="contract-result">${f.contract.name} completed · +${f.contractBonus} bonus points</div>` : ""}<div class="result-stats"><div><strong>${f.score.toLocaleString()}</strong><small>POINTS</small></div>${x.mode === "city" ? `<div><strong>${f.checkpointsHit}/${CITY_CHECKPOINTS.length}</strong><small>CHECKPOINTS</small></div><div><strong>${f.missedCheckpoints}</strong><small>MISSED</small></div><div><strong>${f.kills}</strong><small>PATROLS DOWN</small></div>` : `<div><strong>${f.kills}</strong><small>HOSTILES</small></div><div><strong>${f.ringsCollected}</strong><small>GATES</small></div>`}</div>${i.won && x.level && x.level < 100 ? `<button class="launch-button" id="next-level-button"><span>Next level · ${x.level + 1}</span>${A("arrow")}</button>` : ""}<button class="${i.won && x.level && x.level < 100 ? "secondary-button" : "launch-button"}" id="retry-button"><span>${A("reset")} Fly again</span>${A("arrow")}</button><button class="text-button" id="result-deck">Return to flight deck</button>`,
     ),
     g("#next-level-button") &&
       (g("#next-level-button").onclick = () => {
@@ -4788,17 +5005,17 @@ function li(i) {
   ((_e = i),
     (H.active = !1),
     K.enabled && K.start(),
-    (R.needsRender = !0),
+    (R && (R.needsRender = !0)),
     ri());
 }
 function Ee(i, e, s) {
-  (C === "playing" && fe(), (Ys = document.activeElement));
   const t = g("#modal");
+  (C === "playing" && fe(), t.open || (Ys = document.activeElement));
   (document.fullscreenElement &&
     !document.fullscreenElement.contains(t) &&
     document.fullscreenElement.append(t),
     (g("#modal-body").innerHTML =
-      `<div class="modal-heading"><div><span class="eyebrow">${i}</span><h2>${e}</h2></div><button class="icon-button" id="close-modal" aria-label="Close dialog">${A("close")}</button></div>${s}`),
+      `<div class="modal-heading"><div><span class="eyebrow">${i}</span><h2 id="modal-title">${e}</h2></div><button class="icon-button" id="close-modal" aria-label="Close dialog">${A("close")}</button></div>${s}`),
     t.open || t.showModal(),
     (g("#close-modal").onclick = ke));
 }
@@ -4824,25 +5041,26 @@ function It() {
   <p class="modal-description">Beautiful skies, at your pace. Settings save on this device.</p>
   <div class="setting-label"><strong>Graphics quality</strong><span id="quality-description">${Rs(E.quality)}</span></div>
   <div class="quality-options">${["low", "balanced", "high", "ultra"].map((i) => `<button class="quality-option ${E.quality === i ? "selected" : ""}" data-quality="${i}" aria-pressed="${E.quality === i}">${A(i === "low" ? "bolt" : i === "balanced" ? "mountain" : "plane")}<strong>${i === "low" ? "Low" : i === "balanced" ? "Balanced" : i === "high" ? "High" : "Ultra"}</strong><small>${i === "low" ? "Battery saver" : i === "balanced" ? "Everyday flying" : i === "high" ? "16 GB PC + GPU" : "Maximum realism"}</small></button>`).join("")}</div>
-  <label class="setting-row"><div><strong>Automatic resolution</strong><small>Allow lower sharpness to improve FPS. Off locks your selected preset.</small></div><input class="toggle" type="checkbox" id="adaptive-toggle" ${E.adaptiveResolution ? "checked" : ""}/></label>
+  <label class="setting-row"><div><strong>Auto quality (optional speed trade)</strong><small>Off by default: the game renders exactly at your selected tier. Turn on only if you prefer smoothness over quality — internal resolution, clouds, reflections and shadows then step down as needed to hold frame rate, and back up with headroom.</small></div><input class="toggle" type="checkbox" id="adaptive-toggle" ${E.adaptiveResolution ? "checked" : ""}/></label>
   <p class="graphics-status" id="graphics-status" role="status">${Js()}</p>
-  <button class="secondary-button" id="fps-boost">${A("bolt")} Boost FPS · Low + Automatic resolution</button>
+  <button class="secondary-button" id="fps-boost">${A("bolt")} Boost FPS · Low + Auto quality</button>
   <div class="setting-row"><div><strong>Master volume</strong><small>Overall level for music and sound effects</small></div><input type="range" id="volume" aria-label="Master volume" min="0" max="100" value="${E.volume * 100}" /><span id="volume-value">${Math.round(E.volume * 100)}%</span></div>
   <label class="setting-row"><div><strong>Sound enabled</strong><small>Layered jet roar, turbine whine, wind, cannons and spatial flybys</small></div><input class="toggle" type="checkbox" id="sound-toggle" ${E.muted ? "" : "checked"}/></label>
   ${Fa(E)}
   ${K.settingsMarkup()}
   <label class="setting-row"><div><strong>Flight assist</strong><small>Aligns new shots with nearby targets; rounds fly straight</small></div><input class="toggle" type="checkbox" id="assist-toggle" ${E.assist ? "checked" : ""}/></label>
   <label class="setting-row"><div><strong>Reduced motion</strong><small>Disable camera shake and boost zoom</small></div><input class="toggle" type="checkbox" id="motion-toggle" ${E.reduceMotion ? "checked" : ""}/></label>
+  <div class="setting-label"><strong>Time of day</strong><span>Morning, Day or Night for Campaign, Ranked, Quick flight and City. Space is unchanged. Applies immediately.</span></div>
+  <div class="quality-options time-settings-options">${TIME_OF_DAY_ORDER.map((i) => `<button class="quality-option ${E.timeOfDay === i ? "selected" : ""}" data-time-setting="${i}" aria-pressed="${E.timeOfDay === i}"><strong>${TIME_OF_DAY[i].label}</strong><small>${i === "morning" ? "Low golden sun, long shadows" : i === "day" ? "High sun, blue sky" : "Moonlight, stars, lit windows"}</small></button>`).join("")}</div>
   <label class="setting-row"><div><strong>FPV screen rotation</strong><small>Cockpit view rolls, pitches and yaws with the jet — the horizon rotates as you bank and roll</small></div><input class="toggle" type="checkbox" id="fpv-roll-toggle" ${E.fpvRoll ? "checked" : ""}/></label>
-  <div class="settings-footnote">${A("info")} Low, Balanced, High and Ultra stay fixed. Automatic resolution changes sharpness only when you enable it. Ultra is maximum realism — 4K-class resolution, 8K shadows, dense volumetric clouds and full reflections — and may run at a lower frame rate on slower hardware.${R?.softwareRenderer ? " Software rendering detected: enable browser hardware acceleration for better performance." : ""}</div>
+  <div class="settings-footnote">${A("info")} Your selected tier renders exactly as chosen — Auto quality is off unless you enable it above. Ultra is maximum realism — 4K-class resolution, 8K shadows, dense volumetric clouds and full reflections — and may run at a lower frame rate on slower hardware.${R?.softwareRenderer ? " Software rendering detected: enable browser hardware acceleration for better performance." : ""}<br><span class="gl-diagnostics">${ls(formatDiagnostics(R?.glDiagnostics, { quality: E.quality, fallback: R?.glFallbackUsed }))}</span></div>
   <button class="secondary-button" id="settings-controls">${A("keys")} Configure controls ${A("arrow")}</button>`,
   ),
     document.querySelectorAll("[data-quality]").forEach(
       (i) =>
         (i.onclick = () => {
           ((E.quality = i.dataset.quality),
-            (E.adaptiveResolution = !1),
-            (g("#adaptive-toggle").checked = !1),
+            (E.qualityExplicit = !0),
             Z(),
             document.querySelectorAll("[data-quality]").forEach((e) => {
               (e.classList.toggle("selected", e === i),
@@ -4855,13 +5073,17 @@ function It() {
     K.bindSettings(),
     (g("#fps-boost").onclick = () => {
       ((E.quality = "low"),
+        (E.qualityExplicit = !0),
         (E.adaptiveResolution = !0),
+        (E.adaptiveExplicit = !0),
         Z(),
         It(),
-        ne("FPS boost enabled: Low graphics with Automatic resolution."));
+        ne("FPS boost enabled: Low graphics with Auto quality."));
     }),
     (g("#adaptive-toggle").onchange = (i) => {
-      ((E.adaptiveResolution = i.target.checked), Z());
+      ((E.adaptiveResolution = i.target.checked),
+        (E.adaptiveExplicit = !0),
+        Z());
     }),
     (g("#volume").oninput = (i) => {
       ((E.volume = +i.target.value / 100),
@@ -4880,6 +5102,22 @@ function It() {
     (g("#fpv-roll-toggle").onchange = (i) => {
       ((E.fpvRoll = i.target.checked), Z());
     }),
+    document.querySelectorAll("[data-time-setting]").forEach(
+      (i) =>
+        (i.onclick = () => {
+          E.timeOfDay = normalizeTimeOfDay(i.dataset.timeSetting);
+          Z();
+          updateTimeUI();
+          document.querySelectorAll("[data-time-setting]").forEach((e) => {
+            e.classList.toggle("selected", e === i);
+            e.setAttribute("aria-pressed", e === i);
+          });
+          // Only re-seed the mission from the deck: from pause this
+          // reset the sim to "ready" and Resume could never restart
+          // it. applySettings() already re-palettes live in flight.
+          if (Te !== "space" && C === "deck") Se(x.id);
+        }),
+    ),
     (g("#settings-controls").onclick = Xe));
 }
 function ci() {
@@ -4890,7 +5128,7 @@ function Rs(i) {
   return i === "low"
     ? "Lower resolution and no shadow maps for slower devices."
     : i === "ultra"
-      ? "Maximum realism: 2K airframe textures, 4K-class resolution, 8K shadows, dense volumetric clouds, full water reflections and 8x MSAA. Performance is not the priority here."
+      ? "Maximum realism: 4K airframe/skin/terrain textures, 4K-class resolution, 8K shadows, dense volumetric clouds, full water reflections and 8x MSAA. Performance is not the priority here."
       : i === "high"
         ? "Photographic materials, volumetric clouds, water reflections, bloom and detailed shadows."
       : "Photographic materials, soft lighting and clouds with reduced scenery and reflections.";
@@ -4936,7 +5174,7 @@ function Xe() {
       )
       .join(
         "",
-      )}</div><div class="manual-note"><span>${A("info")}</span><p><b>Fly the green gates</b> to restore hull and boost. Aim at the lead diamond ahead of a moving target. Green sights indicate flight assist. ${te(E.keys.missile)} launches a homing missile at your selected target; it recharges in 7 seconds. Ground impacts and aircraft collisions destroy your jet.</p></div><div class="modal-actions"><button class="secondary-button" id="reset-controls">${A("reset")} Reset keys</button><button class="launch-button" id="controls-done"><span>Ready to fly</span>${A("check")}</button></div>`,
+      )}</div><div class="manual-note"><span>${A("info")}</span><p><b>Fly the green gates</b> to restore hull and boost. Aim at the lead diamond ahead of a moving target. Green sights indicate flight assist. ${te(E.keys.missile)} launches a homing missile at your selected target; it recharges in 7 seconds. Ground impacts and aircraft collisions destroy your jet. In the City mode (Neon Canyon) hostile patrols hunt you between the towers: thread the 24 checkpoints in order, shoot patrols down for +650 each (being shot down ends the run), buildings are solid and give cover, and a missed checkpoint adds 4 seconds. Medals: gold 2:05, silver 2:25, bronze 2:50. Morning/Day/Night time of day is chosen in the briefing or Flight settings and applies to every mode except Space.</p></div><div class="modal-actions"><button class="secondary-button" id="reset-controls">${A("reset")} Reset keys</button><button class="launch-button" id="controls-done"><span>Ready to fly</span>${A("check")}</button></div>`,
   ),
     document.querySelectorAll("[data-bind]").forEach(
       (i) =>
@@ -4958,7 +5196,7 @@ function tn() {
   (Ee(
     "THE PILOT’S HANDBOOK",
     "A little flight school.",
-    `<p class="modal-description">An assisted combat flight game inspired by the original SKY CHROME Python game. Lift, drag and momentum now shape every manoeuvre.</p><div class="manual-sections"><div><span>01</span><div><h3>Find your line.</h3><p>Press V to switch between chase and a working 3D cockpit. Speed, altitude, attitude, radar, hull and energy instruments follow the simulation. Space mode uses inertial thrusters with no ground or aerodynamic stall. Use WASD or arrow keys to steer. Your jet builds momentum: climbs and hard turns bleed airspeed, while dives regain it. The instruments show actual simulated km/h and metres. G is load, V/S is climb rate, and AGL is clearance above the surface. Hold ${te(E.keys.brake)} to extend the airbrake. Below 195 km/h the wings begin losing lift; release the brake, level out and boost to recover. Sustained rolls also lose altitude. Hold ${te(E.keys.rollLeft)} / ${te(E.keys.rollRight)} to roll through 360°. Release to return smoothly to level flight; steering follows your bank and, in cockpit view, the screen rotates with the jet (FPV screen rotation in Flight settings; turn it off for a level camera). Follow the glowing green gates; each one earns 250 points and replenishes hull and boost.</p></div></div><div><span>02</span><div><h3>Own the engagement.</h3><p>Move the mouse to aim. Hold left click or Space to fire straight, converging cannon rounds. Aim at the target lead diamond; green sights indicate a nearby assisted shot. ${te(E.keys.missile)} launches a missile at your selected hostile. Each kill earns 500 points.</p></div></div><div><span>03</span><div><h3>Pick your pace.</h3><p>Hold Shift to engage afterburners. Watch your energy: empty tanks must recharge to 25%. Complete every displayed objective to win. Blue recon corridors require staying aligned at cruise speed until scanning completes; missed passes are replaced. Gold aircraft are marked aces. Terrain runs use lower gates. A fresh optional contract awards bonus points on victory. The time limit is a failure deadline, never a win condition. Press P or Escape to pause. Use Open Horizon for peaceful practice. Watch your clearance: hitting an island or the ocean destroys your aircraft. A collision with a hostile destroys both jets.</p></div></div></div><button class="secondary-button" id="manual-controls">${A("keys")} View & customize controls ${A("arrow")}</button><p class="modal-description"><a href="./credits.html" target="_blank" rel="noopener">Visual credits &amp; licenses</a></p>`,
+    `<p class="modal-description">An assisted combat flight game inspired by the original SKY CHROME Python game. Lift, drag and momentum now shape every manoeuvre.</p><div class="manual-sections"><div><span>01</span><div><h3>Find your line.</h3><p>Press V to switch between chase and a working 3D cockpit. Speed, altitude, attitude, radar, hull and energy instruments follow the simulation. Space mode uses inertial thrusters with no ground or aerodynamic stall. Use WASD or arrow keys to steer. Your jet builds momentum: climbs and hard turns bleed airspeed, while dives regain it. The instruments show actual simulated km/h and metres. G is load, V/S is climb rate, and AGL is clearance above the surface. Hold ${te(E.keys.brake)} to extend the airbrake. Below 195 km/h the wings begin losing lift; release the brake, level out and boost to recover. Sustained rolls also lose altitude. Hold ${te(E.keys.rollLeft)} / ${te(E.keys.rollRight)} to roll through 360°. Release to return smoothly to level flight; steering follows your bank and, in cockpit view, the screen rotates with the jet (FPV screen rotation in Flight settings; turn it off for a level camera). Follow the glowing green gates; each one earns 250 points and replenishes hull and boost.</p></div></div><div><span>02</span><div><h3>Own the engagement.</h3><p>Move the mouse to aim. Hold left click or Space to fire straight, converging cannon rounds. Aim at the target lead diamond; green sights indicate a nearby assisted shot. ${te(E.keys.missile)} launches a missile at your selected hostile. Each kill earns 500 points (650 for a city patrol). In Neon Canyon, hostile city patrols arrive in waves along the checkpoint course — towers give real cover from their fire and yours, checkpoints restore hull, and being shot down ends the run. Morning, Day and Night can be chosen in the briefing or Flight settings for Campaign, Ranked, Quick flight and City (Space keeps its orbital look); at night, lit windows, street lights, beacons and your backlit cockpit carry the scene. In FPV your head leans and looks into turns and sinks under G, the HUD shows a heading tape, velocity vector, bank arc and STALL/PULL UP/BRAKE warnings, and the panel shows engine, AoA and target data. The sea reflects sky, islands and jets with real waves, island shallows and surf — watch the waterline on low passes.</p></div></div><div><span>03</span><div><h3>Pick your pace.</h3><p>Hold Shift to engage afterburners. Watch your energy: empty tanks must recharge to 25%. Complete every displayed objective to win. Blue recon corridors require staying aligned at cruise speed until scanning completes; missed passes are replaced. Gold aircraft are marked aces. Terrain runs use lower gates. A fresh optional contract awards bonus points on victory. The time limit is a failure deadline, never a win condition. Press P or Escape to pause. Use Open Horizon for peaceful practice. Watch your clearance: hitting an island or the ocean destroys your aircraft. A collision with a hostile destroys both jets.</p></div></div></div><button class="secondary-button" id="manual-controls">${A("keys")} View & customize controls ${A("arrow")}</button><p class="modal-description"><a href="./credits.html" target="_blank" rel="noopener">Visual credits &amp; licenses</a></p>`,
   ),
     (g("#manual-controls").onclick = Xe));
 }
@@ -5073,12 +5311,18 @@ function ts() {
   (D(I["#score"], String(f.score).padStart(6, "0")),
     D(
       I["#compact-status"],
-      `${x.level ? `L${x.level} · ` : x.mode === "ranked" ? "RANKED · " : ""}${x.id === "free" ? `${f.ringsCollected} GATES · ${String(f.score).padStart(6, "0")} PTS` : `TOTAL ${i}/${x.kills} HOSTILES · ${e}/${x.rings} GATES`} · ${Math.floor(f.time / 60)}:${String(Math.floor(f.time % 60)).padStart(2, "0")}`,
+      x.mode === "city"
+        ? `CHECKPOINT ${Math.min(f.checkpointIndex + 1, CITY_CHECKPOINTS.length)}/${CITY_CHECKPOINTS.length} · ${f.checkpointsHit} CLEARED · ${f.kills} PATROLS DOWN${f.enemies.length ? ` · ⚠ ${f.enemies.length} HOSTILE${f.enemies.length > 1 ? "S" : ""}` : ""}${f.cityPenalty ? ` · +${f.cityPenalty}S PENALTY` : ""} · ${String(f.score).padStart(6, "0")} PTS`
+        : `${x.level ? `L${x.level} · ` : x.mode === "ranked" ? "RANKED · " : ""}${x.id === "free" ? `${f.ringsCollected} GATES · ${String(f.score).padStart(6, "0")} PTS` : `TOTAL ${i}/${x.kills} HOSTILES · ${e}/${x.rings} GATES`} · ${Math.floor(f.time / 60)}:${String(Math.floor(f.time % 60)).padStart(2, "0")}`,
     ),
     D(I["#kills-progress"], `${i} / ${x.kills}`),
     D(
       I["#rings-progress"],
-      x.id === "free" ? `${f.ringsCollected} GATES` : `${e} / ${x.rings}`,
+      x.mode === "city"
+        ? `${f.checkpointsHit} / ${CITY_CHECKPOINTS.length}`
+        : x.id === "free"
+          ? `${f.ringsCollected} GATES`
+          : `${e} / ${x.rings}`,
     ),
     Le(I["#kills-bar"], "width", `${Math.min(100, (i / x.kills) * 100) || 0}%`),
     Le(
@@ -5147,22 +5391,47 @@ function ts() {
       I["#roll-readout"],
       `ROLL ${Math.round(((f.player.roll + f.player.bank) * 180) / Math.PI)}° · ${te(E.keys.rollLeft)} / ${te(E.keys.rollRight)}`,
     ));
-  const n = x.duration
-    ? Math.max(0, Math.ceil(x.duration - f.time))
-    : Math.floor(f.time);
+  const n =
+    x.mode === "city"
+      ? Math.floor(f.time + (f.cityPenalty || 0))
+      : x.duration
+        ? Math.max(0, Math.ceil(x.duration - f.time))
+        : Math.floor(f.time);
   (D(
     I["#timer"],
     `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`,
   ),
     D(
       I[".mission-timer small"],
-      x.duration ? "TIME REMAINING" : "TIME IN THE SKY",
+      x.mode === "city"
+        ? "RACE TIME · INCL. PENALTY"
+        : x.duration
+          ? "TIME REMAINING"
+          : "TIME IN THE SKY",
     ),
     Wa(
       I["#missile-status"],
-      f.missileCooldown > 0
-        ? `Missile recharging <strong>${Math.ceil(f.missileCooldown)}s</strong>`
-        : `Homing missile ready <kbd>${te(E.keys.missile)}</kbd>`,
+      x.mode === "city"
+        ? (() => {
+            const cp = CITY_CHECKPOINTS[f.checkpointIndex];
+            if (!cp) return "Final stretch — cross the finish";
+            const dx = cp.x - f.player.x;
+            const dy = cp.y - f.player.y;
+            const arrow =
+              Math.abs(dx) < 14 && Math.abs(dy) < 14
+                ? "◎"
+                : Math.abs(dx) >= Math.abs(dy)
+                  ? dx > 0
+                    ? "▶"
+                    : "◀"
+                  : dy > 0
+                    ? "▲"
+                    : "▼";
+            return `Next checkpoint ${arrow} <strong>${Math.max(0, Math.round(cp.distance - f.distance))} m</strong> · ${f.missileCooldown > 0 ? `Missile ${Math.ceil(f.missileCooldown)}s` : "Missile ready"}`;
+          })()
+        : f.missileCooldown > 0
+          ? `Missile recharging <strong>${Math.ceil(f.missileCooldown)}s</strong>`
+          : `Homing missile ready <kbd>${te(E.keys.missile)}</kbd>`,
     ),
     I["#ground-warning"].classList.toggle(
       "hidden",
@@ -5186,8 +5455,22 @@ function mt(i, e) {
 function sn() {
   if (C !== "playing") return;
   K.update();
-  const i = g("#scan-marker");
-  if (f.scan && f.stageScans < (f.stage?.scans || 0)) {
+  const i = X.scan || (X.scan = g("#scan-marker"));
+  if (x.mode === "city" && f.rings?.[0]) {
+    const next = f.rings[0];
+    const s = R.project(next.x, next.y, next.z);
+    const label = X.scanLabel || (X.scanLabel = i.querySelector("span"));
+    const dx = next.x - f.player.x;
+    if (label) {
+      const text = `CHECKPOINT ${next.index + 1}/${CITY_CHECKPOINTS.length} · ${Math.max(0, Math.round(-next.z))}M ${dx > 18 ? "▶" : dx < -18 ? "◀" : "◎"}`;
+      if (label.textContent !== text) label.textContent = text;
+    }
+    i.classList.remove("hidden");
+    mt(i, {
+      x: Math.max(36, Math.min((R.viewWidth || 800) - 36, s.x)),
+      y: Math.max(48, Math.min((R.viewHeight || 600) - 48, s.y)),
+    });
+  } else if (f.scan && f.stageScans < (f.stage?.scans || 0)) {
     const s = R.project(f.scan.x, f.scan.y, f.scan.z);
     (i.classList.toggle("hidden", !s.visible), mt(i, s));
   } else i.classList.add("hidden");
@@ -5208,7 +5491,7 @@ function sn() {
           X.targetLabel,
           e.ace ? "MARKED ACE" : f.assistLocked ? "IN SIGHTS" : "HOSTILE",
         ),
-        D(X.distance, `${Math.round(Math.abs(e.z) * 10)} M`));
+        D(X.distance, `${Math.round(Math.hypot(e.x - f.player.x, e.y - f.player.y, e.z))} M`));
       const n = Math.max(
         0,
         Math.ceil((e.hp / (e.maxHP || x.enemyHP || 16)) * 100),
@@ -5285,9 +5568,7 @@ window.addEventListener("keydown", (i) => {
       return;
     }
     if (
-      ["Tab", "MetaLeft", "MetaRight", "ControlLeft", "ControlRight"].includes(
-        i.code,
-      )
+      !isBindableKey(i.code)
     ) {
       ne("Choose a letter, number, arrow, Space, or Shift.");
       return;
@@ -5337,14 +5618,19 @@ document.addEventListener("visibilitychange", () => {
 });
 function an() {
   const i = E.keys;
+  const fallback = (code) => {
+    if (!G.has(code)) return false;
+    for (const action in i) if (i[action] === code) return false;
+    return true;
+  };
   if (
     ((V.x =
-      (G.has(i.right) || G.has("ArrowRight") ? 1 : 0) -
-      (G.has(i.left) || G.has("ArrowLeft") ? 1 : 0) +
+      (G.has(i.right) || fallback("ArrowRight") ? 1 : 0) -
+      (G.has(i.left) || fallback("ArrowLeft") ? 1 : 0) +
       U.x),
     (V.y =
-      (G.has(i.up) || G.has("ArrowUp") ? 1 : 0) -
-      (G.has(i.down) || G.has("ArrowDown") ? 1 : 0) +
+      (G.has(i.up) || fallback("ArrowUp") ? 1 : 0) -
+      (G.has(i.down) || fallback("ArrowDown") ? 1 : 0) +
       U.y),
     (V.roll =
       (G.has(i.rollLeft) || U.rollLeft ? 1 : 0) -
@@ -5352,7 +5638,7 @@ function an() {
     (V.fire = G.has(i.fire) || U.fire || H.fire),
     (V.boost =
       G.has(i.boost) ||
-      (G.has("ShiftRight") && i.boost === "ShiftLeft") ||
+      (fallback("ShiftRight") && i.boost === "ShiftLeft") ||
       U.boost),
     (V.missile = G.has(i.missile) || U.missile),
     (V.brake = G.has(i.brake) || U.brake),
@@ -5445,10 +5731,30 @@ document.addEventListener("fullscreenchange", () => {
   (document.fullscreenElement ||
     (g("#flight-stage").contains(g("#modal")) &&
       document.body.append(g("#modal")),
+    g("#flight-stage").contains(g("#toast")) &&
+      document.body.append(g("#toast")),
     C === "playing" && !We && fe()),
     R?.resize(),
     Qe());
 });
+function updateTimeUI() {
+  document.querySelectorAll("[data-time]").forEach((o) => {
+    o.classList.toggle("selected", o.dataset.time === E.timeOfDay);
+    o.setAttribute("aria-pressed", o.dataset.time === E.timeOfDay);
+  });
+  const selector = g("#time-selector");
+  if (selector) selector.classList.toggle("hidden", Te === "space");
+}
+document.querySelectorAll("[data-time]").forEach(
+  (o) =>
+    (o.onclick = () => {
+      E.timeOfDay = normalizeTimeOfDay(o.dataset.time);
+      Z();
+      updateTimeUI();
+      Se(x.id);
+      ne(`Time of day: ${TIME_OF_DAY[E.timeOfDay].label}`);
+    }),
+);
 document
   .querySelectorAll("[data-mission]")
   .forEach((i) => (i.onclick = () => Se(i.dataset.mission)));
@@ -5490,14 +5796,16 @@ Zs();
 lt.init();
 function pi(i) {
   if ((requestAnimationFrame(pi), !R)) return;
-  if (document.hidden) {
+  if (document.hidden || R.contextLost) {
+    // v3.11.0: a GPU reset must freeze the sortie, not let it crash
+    // or expire unseen behind the context-lost overlay.
     ve = 0;
     return;
   }
   ve || (ve = i);
   const e = (i - ve) / 1e3,
     s = Math.min(e, 0.1);
-  if (((ve = i), (Ss += s), (ft += s), C === "playing")) {
+  if (((ve = i), C !== "paused" && C !== "result" && (Ss += s), (ft += s), C === "playing")) {
     (an(), (nt += s));
     let o = 0;
     for (; nt >= 1 / 60 && o < 6; ) (f.update(1 / 60, V), (nt -= 1 / 60), o++);
@@ -5522,7 +5830,20 @@ function pi(i) {
         r.type === "contract" && ze(`${r.name} · +${r.bonus} BONUS`),
         r.type === "ring" &&
           (R.burst(r.x, r.y, r.z, 14, !0),
-          ze("GATE CLEARED  +250  ·  Hull & boost restored")),
+          ze(
+            r.checkpoint
+              ? `CHECKPOINT ${r.checkpoint}/${r.total} CLEARED · +${300 + (r.bonus || 0)}`
+              : "GATE CLEARED  +250  ·  Hull & boost restored",
+          )),
+        r.type === "missedRing" &&
+          r.checkpoint &&
+          ze(
+            `CHECKPOINT ${r.checkpoint}/${r.total} MISSED · +${r.penalty}S PENALTY`,
+          ),
+        r.type === "cityWave" &&
+          ze(`⚠ CITY PATROL INBOUND · WAVE ${r.wave}/${r.total}`),
+        r.type === "cityKill" &&
+          ze(`PATROL DOWN · +${r.bonus} · ${r.kills} KILLS`),
         r.type === "damage" &&
           (g("#damage-flash").classList.remove("flash"),
           g("#damage-flash").offsetWidth,
@@ -5535,21 +5856,24 @@ function pi(i) {
   }
   q.update(C, f, _e);
   const t = C === "playing";
+  // Auto quality samples real rendered frame time while playing
+  // (deck renders at 30 FPS by design and must not trigger it).
+  if (t && e > 0 && e < 0.25) R.adaptFrame(e * 1000);
   ((st += e),
-    (t ||
-      C === "crashed" ||
+    (!R.contextLost &&
+      (t ||
+        C === "crashed" ||
       R.needsRender ||
       (C !== "paused" &&
         (R.particles.length > 0 || R.combat.particles.length > 0)) ||
       (C === "deck" && ft >= 1 / 30)) &&
-      (R.render(f, Math.min(ft, 0.1), Ss, C === "deck", _e),
-      (ft = 0),
-      vt++,
-      sn()),
+        (R.render(f, Math.min(ft, 0.1), Ss, C === "deck", _e),
+        (ft = 0),
+        vt++,
+        sn())),
     st >= 1.25 &&
       ((Ht = Math.round(vt / st)),
-      D(g("#fps"), C === "paused" ? "—" : Ht),
-      t && R.adapt(Ht),
+      D(g("#fps"), C === "paused" || C === "deck" ? "—" : Ht),
       Qs(),
       (vt = 0),
       (st = 0)),
@@ -5563,16 +5887,22 @@ try {
     g("#loading").classList.add("hidden"),
     requestAnimationFrame(pi));
 } catch (i) {
+  const kind = classifyInitError(i),
+    detail = `${i?.name || "Error"}: ${i?.message || i}`,
+    diag = formatDiagnostics(R?.glDiagnostics || R?.glProbe?.diagnostics, {
+      quality: E.quality,
+      fallback: R?.glFallbackUsed,
+    });
   (console.error("Flight renderer could not start:", i),
     (g("#loading").innerHTML =
-      `${A("info")}<strong>We couldn’t initialize 3D graphics.</strong><small>Enable hardware acceleration and reload in a WebGL-compatible browser.</small><button class="secondary-button" id="reload-button">Reload flight systems</button>`),
+      `${A("info")}<strong>We couldn’t initialize 3D graphics.</strong><small>${ls(initErrorGuidance(kind))}</small><small class="gl-error-detail">${ls(detail)}</small><small class="gl-diagnostics">${ls(diag)}</small><button class="secondary-button" id="reload-button">Reload flight systems</button>`),
     (g("#reload-button").onclick = () => location.reload()),
     (g("#launch-button").disabled = !0));
 }
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.5.0",
+      version: "3.11.0",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,
@@ -5665,6 +5995,8 @@ Object.defineProperty(window, "__SKYCHROME__", {
       fullscreen: !!document.fullscreenElement,
       quality: E.quality,
       adaptiveResolution: E.adaptiveResolution,
+      autoQualityLevel: R?.perfLevel ?? 0,
+      fps: Ht,
       render: R
         ? {
             scene: R.lastScene,
@@ -5694,8 +6026,8 @@ Object.defineProperty(window, "__SKYCHROME__", {
               samples: R.upgrades.cinematic.target.samples,
             },
             waterVertices: R.ocean.geometry.attributes.position.count,
-            planetRelief: !!R.upgrades.planet.material.bumpMap,
-            planetClouds: R.upgrades.planetClouds.visible,
+            planetRelief: !!R.upgrades.planet?.material.bumpMap,
+            planetClouds: !!R.upgrades.planetClouds?.visible,
             spaceAmbient: R.hemisphere.intensity,
             physicallyBased: R.jet.userData.metal.isMeshStandardMaterial === !0,
             environmentReflections: !!R.scene.environment,
@@ -5722,6 +6054,9 @@ Object.defineProperty(window, "__SKYCHROME__", {
             height: R.renderer.domElement.height,
             resolutionScale: R.resolutionScale,
             software: R.softwareRenderer,
+            glDiagnostics: R.glDiagnostics,
+            glFallbackUsed: R.glFallbackUsed,
+            contextLost: R.contextLost,
             enemyInstances: R.enemies.count,
             particles: R.particles.length,
           }

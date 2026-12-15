@@ -178,16 +178,18 @@ export const DETAIL_RULES = Object.freeze({
 let foliageTexture;
 // Near-white leaf/bark speckle detail map: multiplies the vertex colours so
 // canopies and trunks gain fine surface detail instead of flat shading.
+export const FOLIAGE_TEXTURE_SIZE = 1024;
 export function foliageDetailTexture() {
   if (foliageTexture) return foliageTexture;
-  const size = 512;
+  const size = FOLIAGE_TEXTURE_SIZE;
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const leaf =
-        jitter(Math.floor(x / 7), Math.floor(y / 11), 3) * 0.55 +
-        jitter(x, y, 7) * 0.3 +
-        jitter(Math.floor(x / 23), Math.floor(y / 23), 11) * 0.35;
+        jitter(Math.floor(x / 7), Math.floor(y / 11), 3) * 0.5 +
+        jitter(x, y, 7) * 0.28 +
+        jitter(Math.floor(x / 23), Math.floor(y / 23), 11) * 0.32 +
+        jitter(Math.floor(x / 3), Math.floor(y / 5), 13) * 0.22;
       const v = Math.max(0, Math.min(255, 150 + leaf * 130));
       const o = (y * size + x) * 4;
       data[o] = v * 0.94;
@@ -328,9 +330,9 @@ export function planDetailPlacements(mapId, islands, heightAt, perIslandCap = 17
     let trees = 0, rocks = 0;
     const treeCap = Math.round(perIslandCap * 0.8);
     const rockCap = perIslandCap - treeCap;
-    for (let attempt = 0; attempt < 3200 && (trees < treeCap || rocks < rockCap); attempt++) {
-      const u = (detailHash(attempt, island.id, 41) - 0.5) * island.width * 0.82;
-      const v = (detailHash(attempt, island.id, 77) - 0.5) * island.depth * 0.82;
+    for (let attempt = 0; attempt < 12000 && (trees < treeCap || rocks < rockCap); attempt++) {
+      const u = (detailHash(attempt, island.id, 41) - 0.5) * island.width * 0.96;
+      const v = (detailHash(attempt, island.id, 77) - 0.5) * island.depth * 0.96;
       const h = heightAt(island, u, v);
       if (h < 3.5 || h > 155) continue;
       const slope =
@@ -339,7 +341,7 @@ export function planDetailPlacements(mapId, islands, heightAt, perIslandCap = 17
           heightAt(island, u, v + 3) - heightAt(island, u, v - 3),
         ) / 6;
       const patch = patchNoise(u * 0.016 + island.id * 7, v * 0.016, 123);
-      const canTree = slope <= 0.78 && h <= 132 && trees < treeCap;
+      const canTree = slope <= 0.62 && h <= 132 && trees < treeCap; // v3.9.0: was 0.78, trees floated on downhill side of steep slopes
       const wantsTree =
         canTree &&
         detailHash(attempt, island.id, 301) < treeChance * (0.22 + patch * 0.95);
@@ -362,11 +364,31 @@ export function planDetailPlacements(mapId, islands, heightAt, perIslandCap = 17
         trees++;
       } else {
         if (rocks >= rockCap) continue;
+        // v3.9.0: rocks had no slope limit and cantilevered over
+        // cliff edges with metres of air under the footprint.
+        if (slope > 1.2) continue;
         if (slope < 0.12 && detailHash(attempt, island.id, 311) > 0.35) continue;
         kind = "rock";
         rocks++;
       }
+      // v3.9.0: neighbouring island meshes overlap; reject spots
+      // where another island's surface is above this one, or the
+      // tree/rock ends up buried under the neighbour.
+      const worldX = island.x + island.cos * u + island.sin * v;
+      const worldZ = -island.sin * u + island.cos * v;
+      let buried = false;
+      for (const other of islands) {
+        if (other === island) continue;
+        const dz = (((other.z - island.z + 1950) % 3900) + 3900) % 3900 - 1950;
+        const rx = worldX - other.x;
+        const rz = worldZ - dz;
+        if (Math.abs(rx) > other.radius || Math.abs(rz) > other.radius) continue;
+        const oh = heightAt(other, other.cos * rx - other.sin * rz, other.sin * rx + other.cos * rz);
+        if (oh > h + 0.5) { buried = true; break; }
+      }
+      if (buried) continue;
       islandPlacements.push({
+        slope,
         kind,
         islandId: island.id,
         islandZ: island.z,

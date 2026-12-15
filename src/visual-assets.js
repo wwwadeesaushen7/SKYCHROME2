@@ -32,6 +32,7 @@ function image(name, color = false) {
       bitmap.onload = () => {
         texture.image = bitmap;
         texture.needsUpdate = true;
+        entry.loaded = true;
         resolve(texture);
       };
       bitmap.onerror = () =>
@@ -40,7 +41,7 @@ function image(name, color = false) {
     }),
     name,
   );
-  const entry = { texture, ready };
+  const entry = { texture, ready, loaded: false };
   cache.set(name, entry);
   return entry;
 }
@@ -57,11 +58,15 @@ export function photographicTerrain(mapId) {
       iceNormal: image("ice-normal.jpg"),
       iceRough: image("ice-rough.jpg"),
     };
-    Promise.all(Object.values(terrain).map((v) => v.ready))
-      .then(() => (photographicBlend.value = 1))
-      .catch(() => {});
+    Promise.allSettled(Object.values(terrain).map((v) => v.ready)).then(() =>
+      photographicTerrain(mapId),
+    );
   }
   const frozen = mapId === "glacier";
+  const required = frozen
+    ? [terrain.ice, terrain.iceNormal, terrain.iceRough]
+    : [terrain.rock, terrain.normal, terrain.rough, terrain.sand, mapId === "azure" ? terrain.grass : terrain.rock];
+  photographicBlend.value = required.every((v) => v.loaded) ? 1 : 0;
   return {
     rock: (frozen ? terrain.ice : terrain.rock).texture,
     ground: (frozen
@@ -159,8 +164,19 @@ async function hdr(name) {
             data[i + 2] *= 0.7;
           }
         }
-        const t = new T.DataTexture(data, width, height);
-        t.type = 1015;
+        // Half float linear filtering is core WebGL2; full float is not.
+        const half = new Uint16Array(data.length);
+        const view = new DataView(new ArrayBuffer(4));
+        for (let i = 0; i < data.length; i++) {
+          view.setFloat32(0, data[i]);
+          const x = view.getUint32(0), sign = (x >> 16) & 0x8000;
+          let exp = ((x >> 23) & 255) - 112, frac = x & 0x7fffff;
+          if (exp <= 0) half[i] = sign;
+          else if (exp >= 31) half[i] = sign | 0x7c00;
+          else half[i] = sign | (exp << 10) | (frac >> 13);
+        }
+        const t = new T.DataTexture(half, width, height);
+        t.type = T.HalfFloatType;
         t.mapping = 303;
         t.flipY = true;
         t.minFilter = t.magFilter = T.LinearFilter;

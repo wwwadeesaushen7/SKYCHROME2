@@ -2,6 +2,25 @@
 import { updateSpaceFlight } from "./space.js";
 import { enemyFiringSolution } from "./enemy-aim.js";
 import { islandHeight } from "./terrain-shape.js";
+import {
+  CITY_CHECKPOINTS,
+  CITY_COURSE_LENGTH,
+  CITY_GATE_RADIUS,
+  CITY_MISS_PENALTY_SECONDS,
+  CITY_ENEMY_WAVES,
+  CITY_ENEMY_MAX_ACTIVE,
+  CITY_KILL_SCORE,
+  cityMedal,
+  cityScore,
+  cityCoursePoint,
+  cityEnemySpawn,
+  cityClearanceHeight,
+  cityTowerAhead,
+  cityBuildingTop,
+  citySegmentHit,
+  generateCityBuildings,
+  cityBuildingHit,
+} from "./city.js";
 const re = (i, e, s) => Math.max(e, Math.min(s, i)),
   le = (i, e, s, t) => i + (e - i) * (1 - Math.exp(-s * t)),
   dt = 9.81,
@@ -164,8 +183,10 @@ function Di(i, e, s = {}) {
 }
 const be = -2,
   ae = 3900,
-  ee = 72,
-  ue = 80,
+  // v3.9.0 finer island grid (was 72x80): less faceting/aliasing on
+  // ridges and coasts; collision sampling uses the same constants.
+  ee = 96,
+  ue = 104,
   Gi = (i, e) => ((((i + e + 3400) % ae) + ae) % ae) - 3400;
 function Ni(x, z, island) {
   return islandHeight(x, z, island);
@@ -199,8 +220,10 @@ const Bi = (i = "azure") =>
           (t.angle = s * 0.57)),
         (t.cos = Math.cos(t.angle)),
         (t.sin = Math.sin(t.angle)),
-        (t.width = t.size * 2.8),
-        (t.depth = t.size * 3.3),
+        // v3.9.0 wider rectangle so the coast (with wobble fade)
+        // closes inside the grid on every side.
+        (t.width = t.size * 3.3),
+        (t.depth = t.size * 3.9),
         (t.cos = Math.cos(t.angle)),
         (t.sin = Math.sin(t.angle)),
         (t.radius = Math.hypot(t.width, t.depth) / 2),
@@ -211,11 +234,43 @@ const Bi = (i = "azure") =>
             a = (n / ue - 0.5) * t.depth;
           t.heights[n * (ee + 1) + o] = Ni(r, a, t);
         }
+      // v3.9.0 one low-pass pass over the heightfield: ridge detail
+      // near grid Nyquist otherwise renders as single-vertex spikes
+      // (analytic-vs-grid deviation p99 was 2.8-4.5 m). Mesh,
+      // collision and shoreline all read these heights, so they stay
+      // in exact agreement.
+      {
+        const src = t.heights.slice();
+        const W = ee + 1;
+        for (let n = 0; n <= ue; n++)
+          for (let o = 0; o <= ee; o++) {
+            let sum = 0,
+              count = 0;
+            for (let dn = -1; dn <= 1; dn++)
+              for (let dq = -1; dq <= 1; dq++) {
+                const nn = Math.min(ue, Math.max(0, n + dn));
+                const oo = Math.min(ee, Math.max(0, o + dq));
+                sum += src[nn * W + oo];
+                count++;
+              }
+            t.heights[n * W + o] =
+              src[n * W + o] * 0.55 + (sum / count) * 0.45;
+          }
+      }
       return t;
     }),
-  Os = Object.fromEntries(
-    ["azure", "glacier", "canyon", "caldera"].map((i) => [i, Bi(i)]),
-  ),
+  // v3.10.0: island heightfields build lazily per map (all four at
+  // import cost ~650k height samples before the menu appeared).
+  Os = (() => {
+    const cache = {};
+    const out = {};
+    for (const id of ["azure", "glacier", "canyon", "caldera"])
+      Object.defineProperty(out, id, {
+        enumerable: true,
+        get: () => (cache[id] ??= Bi(id)),
+      });
+    return out;
+  })(),
   ji = Os.azure,
   Et = (i) => Os[i] || ji;
 function Fs(i, e, s) {
@@ -348,13 +403,20 @@ const qi = (i) => (i <= 5 ? 1 : i <= 20 ? 2 : i <= 50 ? 3 : i <= 80 ? 4 : 5),
       bonus: 700,
     },
   ]);
-function Ki(i, e = Math.random) {
-  const s = et.findIndex((t) => t.id === i);
-  return et[
-    s < 0
-      ? Math.floor(e() * et.length)
-      : (s + 1 + Math.floor(e() * (et.length - 1))) % et.length
-  ];
+function Ki(i, e = Math.random, mission = null) {
+  // v3.11.0: only offer contracts the mission totals can actually
+  // satisfy (Gate runner was impossible on levels 1-15 and Space).
+  const rings = mission?.rings ?? Infinity;
+  const kills = mission?.kills ?? Infinity;
+  const possible = et.filter((c) =>
+    c.id === "gates" ? rings >= 8
+    : c.id === "boost" || c.id === "precision" ? rings >= 3
+    : c.id === "cannon" ? kills >= 3
+    : c.id === "missile" ? kills >= 2
+    : true,
+  );
+  const pool = possible.length > 1 ? possible.filter((c) => c.id !== i) : possible;
+  return pool[Math.min(pool.length - 1, Math.floor(e() * pool.length))];
 }
 function Vi(i) {
   if (!i.contract) return !1;
@@ -490,6 +552,38 @@ function Xi(i, e, s) {
       (d -= 75)),
     (h = ce(h, -575, 575)),
     (l = ce(Math.max(l, Fe(t.x, t.z, e.distance, o.mapId) + 18), 25, 168)));
+  if (e.city) {
+    // v3.7.0 city patrol routing: stay near the checkpoint corridor,
+    // climb over rooftops ahead, steer around towers directly in the
+    // flight path, and never loiter inside the next checkpoint ring.
+    const enemyDistance = e.distance - t.z;
+    const corridor = cityCoursePoint(enemyDistance + 140);
+    h = ce(h, corridor.x - 110, corridor.x + 110);
+    const floor =
+      cityClearanceHeight(e.buildings, t.x, enemyDistance, 190) + 16;
+    l = ce(Math.max(l, Math.min(floor, 184)), 30, 188);
+    const tower = cityTowerAhead(e.buildings, t.x, t.y, enemyDistance, 190);
+    if (tower) {
+      const away = t.x >= tower.x ? 1 : -1;
+      h = ce(h + away * 95, -575, 575);
+      l = Math.max(l, Math.min(cityBuildingTop(tower) + 18, 190));
+    }
+    if (t.state === "pass" || t.z > -90) {
+      // Break away wide of the player in the narrow corridor instead of
+      // ramming through the checkpoint line.
+      const away = h >= n.x ? 1 : -1;
+      if (Math.abs(h - n.x) < 58) h = n.x + away * 58;
+      if (Math.abs(l - n.y) < 24) l = n.y + (l >= n.y ? 24 : -24);
+    }
+    const next = CITY_CHECKPOINTS[e.checkpointIndex];
+    if (
+      next &&
+      Math.abs(next.distance - enemyDistance) < 240 &&
+      Math.abs(h - next.x) < 46 &&
+      Math.abs(l - next.y) < 46
+    )
+      h = next.x + (h >= next.x ? 72 : -72);
+  }
   const u = ce((h - t.x) * 1.9, -46 * c, 46 * c),
     p = ce((l - t.y) * 1.8, -28 * c, 28 * c),
     v =
@@ -498,17 +592,42 @@ function Xi(i, e, s) {
         : ce((d - t.z) * 1.25, -95, e.speed + 30),
     w = 1 - Math.exp(-s * 3.5),
     y = t.vx;
+  const prevX = t.x,
+    prevY = t.y,
+    prevDistance = e.distance - t.z;
   ((t.vx += (u - t.vx) * w),
     (t.vy += (p - t.vy) * w),
     (t.vz += (v - t.vz) * w),
     (t.x += t.vx * s),
-    (t.y = ce(t.y + t.vy * s, 22, 170)),
+    (t.y = ce(t.y + t.vy * s, 22, e.city ? 192 : 170)),
     (t.z += t.vz * s));
-  const m = t.vz - e.speed,
-    b = ce((-(t.vx - y) / Math.max(s, 0.001)) * 0.012, -1.05, 1.05);
+  if (e.city) {
+    // Failsafe: avoidance should prevent this, but a patrol must never
+    // fly through a tower — if the swept segment clips one, climb out
+    // over its roof instead of passing through the facade.
+    const hit = cityBuildingHit(
+      e.buildings,
+      { x: prevX, y: prevY, distance: prevDistance },
+      { x: t.x, y: t.y, distance: e.distance - t.z },
+    );
+    if (hit) {
+      t.y = Math.min(196, cityBuildingTop(hit) + 18);
+      t.vy = Math.max(t.vy, 20);
+      t.x += (t.x >= hit.x ? 1 : -1) * 6;
+    }
+    t.y = Math.max(t.y, 20);
+  }
+  const m = t.vz - e.speed;
+  // v3.9.0: pitch/bank signs must flip with heading. Head-on
+  // (yaw~pi, the normal case) a yaw-pi model's nose y is -sin(pitch)
+  // and its left wing is +x, so the old signs made climbing enemies
+  // visually pitch down and bank away from their turn.
+  t.yaw = Math.atan2(-t.vx, -m);
+  const b =
+    ce((-(t.vx - y) / Math.max(s, 0.001)) * 0.012, -1.05, 1.05) *
+    Math.cos(t.yaw);
   ((t.bank += (b - t.bank) * Math.min(1, s * 5)),
-    (t.yaw = Math.atan2(-t.vx, -m)),
-    (t.pitch = Math.atan2(t.vy, Math.hypot(t.vx, m))),
+    (t.pitch = Math.atan2(t.vy, -m)),
     !t.flyby &&
       t.z > -110 &&
       ((t.flyby = !0),
@@ -520,7 +639,7 @@ function Xi(i, e, s) {
         vy: t.vy,
         vz: t.vz,
       })),
-    t.age > 30 && (t.escaped = !0));
+    t.age > (e.city ? 36 : 30) && (t.escaped = !0));
 }
 function Zi(i, e, s = 450) {
   const t = e.vx || 0,
@@ -742,7 +861,7 @@ class ea {
       (this.bullets = []),
       (this.hostileBullets = []),
       (this.events = []),
-      (this.enemyLimit = e.mode === "ranked" ? 4 : 3),
+      (this.enemyLimit = e.mode === "ranked" ? 4 : e.mode === "city" ? CITY_ENEMY_MAX_ACTIVE : 3),
       (this.spawnInterval = Math.max(
         e.enemyInterval || 6,
         e.mode === "ranked" ? 5 : 6,
@@ -776,6 +895,24 @@ class ea {
         active: !0,
       }))),
       this.stages && (this.resetRoute(), this.resetSpecial()));
+    // v3.6.0 Neon Canyon city checkpoint run state.
+    this.city = e.mode === "city";
+    if (this.city) {
+      this.contract = null;
+      this.checkpointIndex = 0;
+      this.checkpointsHit = 0;
+      this.missedCheckpoints = 0;
+      this.cityPenalty = 0;
+      this.centreBonus = 0;
+      this.cityEffectiveTime = null;
+      this.cityMedal = null;
+      this.cityWaveIndex = 0;
+      this.cityPendingEnemies = 0;
+      this.cityEnemiesSpawned = 0;
+      this.cityKills = 0;
+      this.buildings = generateCityBuildings();
+      this.syncCityRings();
+    }
   }
   get stage() {
     return this.stages?.[this.stageIndex] || null;
@@ -823,6 +960,103 @@ class ea {
             radius: 28,
           }
         : null));
+  }
+  syncCityRings() {
+    // v3.10.0: reuse ring objects (was slice+map allocating 8 fresh
+    // objects every sim tick); identical values.
+    if (!this.cityRingPool) {
+      this.cityRingPool = Array.from({ length: 8 }, () => ({}));
+      this.cityRings = [];
+    }
+    const count = Math.min(
+      8,
+      CITY_CHECKPOINTS.length - this.checkpointIndex,
+    );
+    for (let i = 0; i < count; i++) {
+      const cp = CITY_CHECKPOINTS[this.checkpointIndex + i];
+      const ring = this.cityRingPool[i];
+      this.cityRings[i] = ring;
+      ring.id = 10000 + cp.index;
+      ring.index = cp.index;
+      ring.x = cp.x;
+      ring.y = cp.y;
+      ring.z = -(cp.distance - this.distance);
+      ring.active = true;
+      ring.next = cp.index === this.checkpointIndex;
+    }
+    this.cityRings.length = Math.max(count, 0);
+    this.rings = this.cityRings;
+  }
+  updateCity(e, travelled, previous, previousDistance) {
+    const t = this.player;
+    // Building collision over the swept segment for this tick.
+    const hit = cityBuildingHit(
+      this.buildings,
+      { x: previous.x, y: previous.y, distance: previousDistance },
+      { x: t.x, y: t.y, distance: this.distance },
+    );
+    if (hit) {
+      this.crash("Building impact");
+      return;
+    }
+    while (
+      this.checkpointIndex < CITY_CHECKPOINTS.length &&
+      this.distance >= CITY_CHECKPOINTS[this.checkpointIndex].distance
+    ) {
+      const cp = CITY_CHECKPOINTS[this.checkpointIndex];
+      const frac =
+        travelled > 0
+          ? Math.max(0, Math.min(1, (cp.distance - previousDistance) / travelled))
+          : 1;
+      const px = previous.x + (t.x - previous.x) * frac;
+      const py = previous.y + (t.y - previous.y) * frac;
+      const offset = Math.hypot(px - cp.x, py - cp.y);
+      if (offset < CITY_GATE_RADIUS) {
+        const bonus = Math.round((1 - offset / CITY_GATE_RADIUS) * 200);
+        this.checkpointsHit++;
+        this.ringsCollected++;
+        this.centreBonus += bonus;
+        this.score += 300 + bonus;
+        this.health = Math.min(100, this.health + 5);
+        this.energy = Math.min(100, this.energy + 18);
+        this.emit("ring", {
+          x: cp.x,
+          y: cp.y,
+          z: 0,
+          checkpoint: cp.index + 1,
+          total: CITY_CHECKPOINTS.length,
+          bonus,
+        });
+      } else {
+        this.missedCheckpoints++;
+        this.missedGates++;
+        this.cityPenalty += CITY_MISS_PENALTY_SECONDS;
+        this.emit("missedRing", {
+          checkpoint: cp.index + 1,
+          total: CITY_CHECKPOINTS.length,
+          penalty: CITY_MISS_PENALTY_SECONDS,
+        });
+      }
+      this.checkpointIndex++;
+    }
+    this.syncCityRings();
+    if (this.distance >= CITY_COURSE_LENGTH) {
+      this.cityEffectiveTime = this.time + this.cityPenalty;
+      this.cityMedal = cityMedal(this.cityEffectiveTime);
+      this.score = cityScore({
+        checkpointsHit: this.checkpointsHit,
+        centreBonus: this.centreBonus,
+        effectiveSeconds: this.cityEffectiveTime,
+        finished: true,
+        kills: this.kills,
+      });
+      this.finish(
+        true,
+        this.cityMedal
+          ? `City run complete · ${this.cityMedal.name} medal`
+          : "City run complete",
+      );
+    }
   }
   updateSpecial(e, s) {
     const t = this.scan;
@@ -1021,10 +1255,27 @@ class ea {
       this.stage &&
         this.stageKills < this.stage.kills &&
         (this.stageKills++, this.objectiveKills++),
-      (this.score += e.ace ? 800 : 500),
-      this.emit("explosion", { x: e.x, y: e.y, z: e.z }));
+      (this.score += e.ace ? 800 : this.city ? CITY_KILL_SCORE : 500),
+      this.city && (this.cityKills = (this.cityKills || 0) + 1),
+      this.emit("explosion", { x: e.x, y: e.y, z: e.z }),
+      this.city &&
+        this.emit("cityKill", {
+          kills: this.kills,
+          bonus: CITY_KILL_SCORE,
+          x: e.x,
+          y: e.y,
+          z: e.z,
+        }));
   }
   checkGround(e, s) {
+    if (this.mission.mode === "city") {
+      this.clearance = this.player.y;
+      if (this.player.y <= 2.5) {
+        this.crash("City street impact");
+        return true;
+      }
+      return false;
+    }
     if (this.mission.mode === "space") {
       this.clearance = 1e6;
       return false;
@@ -1053,6 +1304,43 @@ class ea {
     }
     return !1;
   }
+  // v3.7.0: hostile patrol waves for Neon Canyon. Jets spawn ahead on
+  // the course corridor (never inside a tower or checkpoint), at most
+  // CITY_ENEMY_MAX_ACTIVE at a time; queued wave members wait for a slot.
+  updateCitySpawns() {
+    while (
+      this.cityWaveIndex < CITY_ENEMY_WAVES.length &&
+      this.distance >= CITY_ENEMY_WAVES[this.cityWaveIndex].atDistance
+    ) {
+      this.cityPendingEnemies += CITY_ENEMY_WAVES[this.cityWaveIndex].count;
+      this.cityWaveIndex++;
+      this.emit("cityWave", {
+        wave: this.cityWaveIndex,
+        total: CITY_ENEMY_WAVES.length,
+      });
+    }
+    while (
+      this.cityPendingEnemies > 0 &&
+      this.enemies.length < CITY_ENEMY_MAX_ACTIVE &&
+      this.distance < CITY_COURSE_LENGTH - 700
+    ) {
+      const slot = this.enemies.length;
+      const side = this.cityEnemiesSpawned % 2 ? -1 : 1;
+      const spawn = cityEnemySpawn(this.buildings, this.distance, side, slot);
+      const enemy = Wi(this);
+      enemy.x = spawn.x;
+      enemy.y = spawn.y;
+      enemy.z = spawn.z;
+      enemy.anchorX = spawn.x;
+      enemy.anchorY = spawn.y;
+      enemy.cooldown = 3.2 + this.random() * 0.8;
+      enemy.cityPatrol = true;
+      enemy.roleName = `City patrol · ${enemy.roleName}`;
+      this.enemies.push(enemy);
+      this.cityPendingEnemies--;
+      this.cityEnemiesSpawned++;
+    }
+  }
   update(e, s = {}) {
     if (
       this.status !== "playing" ||
@@ -1072,11 +1360,23 @@ class ea {
       o = this.distance,
       r = Di(this, e, s);
     if (((this.distance += r), !this.checkGround(n, o))) {
-      (this.updateAim(s),
-        s.fire && this.shoot(),
-        s.missile && this.shoot(!0),
-        this.updateSpecial(e, r));
-      for (const a of this.rings) {
+      if (this.city) {
+        // v3.7.0: City shares the combat systems (cannons, missiles,
+        // enemy AI, damage) with the other modes; only rings/special
+        // objectives and generic spawning are replaced by checkpoints
+        // and patrol waves. Death ends the run, as in other modes.
+        this.updateAim(s);
+        if (s.fire) this.shoot();
+        if (s.missile) this.shoot(!0);
+        this.updateCity(e, r, n, o);
+        if (this.status !== "playing") return;
+      } else {
+        (this.updateAim(s),
+          s.fire && this.shoot(),
+          s.missile && this.shoot(!0),
+          this.updateSpecial(e, r));
+      }
+      for (const a of this.city ? [] : this.rings) {
         if (a.active === !1) continue;
         const c = a.z;
         if (((a.z += r), c < 0 && a.z >= 0)) {
@@ -1108,7 +1408,8 @@ class ea {
           this.placeGate(a);
         }
       }
-      if (
+      if (this.city) this.updateCitySpawns();
+      else if (
         ((this.spawnTimer -= e),
         this.spawnTimer <= 0 &&
           this.mission.id !== "free" &&
@@ -1147,6 +1448,19 @@ class ea {
             a.z < -35 &&
             this.hostileBullets.length < 48)
         ) {
+          if (
+            this.city &&
+            citySegmentHit(
+              this.buildings,
+              { x: a.x, y: a.y, distance: this.distance - a.z },
+              { x: t.x, y: t.y, distance: this.distance },
+              { x: 0, y: 0 },
+            )
+          ) {
+            // Tower between patrol and player: hold fire, retry soon.
+            a.cooldown = 0.45;
+            continue;
+          }
           a.cooldown =
             this.mission.fireInterval ||
             (this.mission.id === "crimson" ? 1.2 : 2.2);
@@ -1211,7 +1525,14 @@ class ea {
           (a.y += a.vy * e),
           (a.z += a.vz * e),
           (a.life -= e));
-        let h = ps(c, a, o, this.distance, this.mission.mapId),
+        let h = this.city
+            ? (citySegmentHit(
+                this.buildings,
+                { x: c.x, y: c.y, distance: o - c.z },
+                { x: a.x, y: a.y, distance: this.distance - a.z },
+                { x: 0, y: 0 },
+              )?.fraction ?? 1 / 0)
+            : ps(c, a, o, this.distance, this.mission.mapId),
           l = null;
         for (const d of this.enemies)
           if (!d.dead) {
@@ -1264,7 +1585,14 @@ class ea {
           (scratchC.y = a.y - t.y),
           (scratchC.z = a.z));
         const h = ys(scratchB, scratchC, 2.8),
-          l = ps(c, a, o, this.distance, this.mission.mapId);
+          l = this.city
+            ? (citySegmentHit(
+                this.buildings,
+                { x: c.x, y: c.y, distance: o - c.z },
+                { x: a.x, y: a.y, distance: this.distance - a.z },
+                { x: 0, y: 0 },
+              )?.fraction ?? 1 / 0)
+            : ps(c, a, o, this.distance, this.mission.mapId);
         h <= 1 && h < l
           ? (this.damage(this.mission.enemyDamage || 12), (a.life = 0))
           : l <= 1 && (a.life = 0);
@@ -1281,15 +1609,19 @@ class ea {
           this.hostileBullets,
           (a) => a.life > 0 && a.z < 60,
         ),
-        this.checkObjectives(),
+        this.city || this.checkObjectives(),
         this.mission.duration &&
           this.time >= this.mission.duration &&
           this.finish(!1, "Mission time expired"));
     }
   }
   drainEvents() {
+    // Swap buffers instead of allocating a fresh array per frame.
     const e = this.events;
-    return ((this.events = []), e);
+    this.events = this.eventBuffer || [];
+    this.events.length = 0;
+    this.eventBuffer = e;
+    return e;
   }
 }
 const Ve = Object.freeze([

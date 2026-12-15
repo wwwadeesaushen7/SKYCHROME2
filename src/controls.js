@@ -13,6 +13,7 @@ const Jt = Object.freeze({
   camera: "KeyV",
 });
 function qa(i = {}, e = 0) {
+  if (!i || typeof i !== "object" || Array.isArray(i)) i = {};
   const s = {},
     t = new Set(),
     n = Object.keys(Jt),
@@ -63,4 +64,7 @@ function qa(i = {}, e = 0) {
   return s;
 }
 
+export const isBindableKey = (r) =>
+  typeof r == "string" &&
+  /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Space|Shift(Left|Right)|Enter)$/.test(r);
 export { Jt as DEFAULT_KEYS, qa as normalizeKeys };

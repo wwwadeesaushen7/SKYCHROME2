@@ -51,7 +51,7 @@ export class CombatEffects {
     this.texture.minFilter = this.texture.magFilter = T.LinearFilter;
     this.texture.needsUpdate = true;
     this.mesh = this.batch(
-      256,
+      512, // Ultra budget; was 256, silently dropping half the smoke
       `uniform sampler2D smoke;${display}
 varying vec2 vUv;varying vec3 vTint;varying float vAlpha;
 void main(){vec4 n=texture2D(smoke,vUv);float erode=n.r*.62+n.g*.38;float a=smoothstep(.08,.72,n.a*erode*1.7)*vAlpha;if(a<.006)discard;
@@ -140,7 +140,12 @@ if(a<.003)discard;gl_FragColor=vec4(displayColor(vTint),a);}`,
       p.y += p.vy * delta;
       p.z += (p.vz + scroll) * delta;
     }
-    this.particles = this.particles.filter((p) => p.age < p.life);
+    // In-place compaction: no per-frame array allocation.
+    let alive = 0;
+    for (let i = 0; i < this.particles.length; i++)
+      if (this.particles[i].age < this.particles[i].life)
+        this.particles[alive++] = this.particles[i];
+    this.particles.length = alive;
     this.mesh.count = this.particles.length;
     this.particles.forEach((p, i) => {
       const hot = p.fire ? Math.max(0, 1 - p.age / 0.65) : 0;
@@ -166,7 +171,10 @@ if(a<.003)discard;gl_FragColor=vec4(displayColor(vTint),a);}`,
       blast.age += delta;
       blast.z += scroll * delta;
     }
-    this.blasts = this.blasts.filter((b) => b.age < 0.75);
+    let liveBlasts = 0;
+    for (let i = 0; i < this.blasts.length; i++)
+      if (this.blasts[i].age < 0.75) this.blasts[liveBlasts++] = this.blasts[i];
+    this.blasts.length = liveBlasts;
     this.shockwaves.count = this.blasts.length;
     this.blasts.forEach((b, i) => {
       this.dummy.position.set(b.x, b.y, b.z);

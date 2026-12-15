@@ -1,95 +1,31 @@
-# SKYCHROME validation
+# Validation — v3.11.0 Round 1
 
-v3.5.0: see the v3.5.0 section in README.md; the automated test suite
-(`npm test`, 141 tests) covers multi-type tree placement on all four maps,
-Gerstner sea-wave bounds, 4K map textures, jet glitch regressions (flame
-pivot/taper, loft caps, transparent shadows, pattern-cache survival) and
-outward fuselage normals/airbrake hinges/planner spread, and FPV camera-roll math, on top of all earlier checks. Browser/screenshot
-tests were not run for v3.5.0 in the build environment (no Chromium), so
-shader and visual changes are code- and build-verified, not
-screenshot-verified; a real-GPU visual check is recommended.
+Actually run on 2026-12-15 (Asia/Colombo date):
 
-v3.4.0: see the v3.4.0 section in README.md; the automated test suite
-(`npm test`) covers the 4K airframe/ORM textures, 2K terrain and pattern
-skins, the 32 finishes and their unlocks, the F-31 Vandal and moving
-control surfaces on all six vehicles, and the spool/afterburner/flap/
-vapour flight model, on top of all v3.3.0/v3.2.0 checks. Browser/
-screenshot tests were not run for v3.4.0 in the build environment (no
-Chromium), so shader and visual changes are code- and build-verified, not
-screenshot-verified; a real-GPU visual check is recommended. The detailed
-record below is the v3.1.0 validation history.
+- Supplied v3.10.1 ZIP: path-traversal-safe extraction, ZIP integrity clean;
+  local HTTP smoke test returned 200 for 16 baseline files.
+- `npm test`: **10/10 Node tests passed**, then static check passed (syntax of
+  every source JS file, Three.js shim exports, required textures and core
+  references). Tests cover Vector4, undowngraded quality tiers/Auto opt-in,
+  controls (including null and bindable whitelist), city course and bridge-end
+  collision, time of day, corrupt-save preservation, possible contracts, and
+  Round 1 shader anchors/uniforms/context-loss/toast wiring.
+- Clean `npm run build` from removed `dist/`: succeeded with esbuild.
+- Final local HTTP smoke test: 13 checked files returned 200 with non-empty
+  bodies (index, favicon, account config, credits, texture manifest, a large
+  texture, audio and all non-map built assets).
+- Repository tree scan found no JWT/GitHub/AWS/private-key/Supabase-secret or
+  quoted credential-assignment patterns; supplied account config values are
+  empty. `node_modules/`, `dist/`, logs, ZIPs and env files are git-ignored.
 
-Validated on 10 November 2026 using Node.js 24.22.1, Vite 7.1.12 and Chromium
-with SwiftShader software rendering.
+Not verified:
 
-## Results
-
-- **125 automated checks passed.** Coverage includes all 100 campaign stage
-  definitions, save/progression compatibility, collision, missiles, enemy lead,
-  audio waveform bounds, space flight, cockpit telemetry and vehicle models.
-  New checks compare terrain collision samples with the rendered triangle grid,
-  verify the central cruise route and world wrapping, check periodic 3D cloud
-  data and aircraft normal maps, and exercise explosion budgets, pausing,
-  space gas behavior, expiry and light cleanup.
-- **21 browser scenarios passed in a complete production run.** These cover
-  aircraft and independent paints, all four terrain maps, campaign/ranked/space,
-  cockpit switching, pause/fullscreen, resizing, every graphics preset and
-  mobile touch controls. High checks include 3D cloud textures and reflected
-  clouds; space and lower presets disable water reflection effects correctly.
-- **8 service/audio scenarios passed.** Guest backups, personal music,
-  simulated account syncing, normal cannon fire, space laser audio and returning
-  from space to atmosphere without reloading were exercised.
-- **1 additional High graphics scenario passed.** An actual player crash
-  produced HDR fire/smoke, a pressure wave and local lighting. Returning to the
-  deck cleared every effect and reset the light. A screenshot was inspected.
-- No JavaScript, shader-compilation or HTTP asset errors were recorded in the
-  browser regression run. The effects and service runs also reported no errors.
-- A final High graphics check inspected the low-sun caldera in chase and
-  cockpit views. Contact shading is limited to nearby surfaces to avoid distant
-  depth banding; the check recorded no shader or asset errors.
-- The production build succeeded. Vite retains its advisory about the preserved
-  Three.js chunk exceeding 500 kB.
-
-Machine-readable results are in `public/docs/v3.1.0-validation.json`
-(`docs/v3.1.0-validation.json` inside the website). Earlier reports remain as
-historical records.
-
-## Delivery
-
-The website ZIP contains `index.html` at its root, built assets, source maps,
-photographic textures, HDR environments, credits/licenses, music, fonts and
-account configuration. It is ready to extract and host as a static website.
-The source ZIP contains editable modules, pinned dependencies, tests and the
-unchanged original v2.7.0 website ZIP; installed dependencies and build output
-are excluded.
-
-Before delivery, the source archive is independently extracted, installed from
-its lockfile, built and tested. The output is compared byte for byte with the
-website archive. ZIP integrity and SHA-256 hashes are checked. Previous release
-archives remain available under `artifacts/`.
-
-## Scope and limits
-
-- Terrain and asteroid materials include licensed photographic assets.
-  Aircraft geometry/finish maps, terrain shapes, trees, planet and cloud density
-  remain procedural. This is a Three.js/WebGL game with HDR postprocessing;
-  it does not use Unreal Engine, ray tracing, Nanite or Lumen.
-- High planar water reflections update every other frame and now include a
-  lower-resolution pass of the volumetric clouds. The sun shadow map is reused
-  between reflected and main views. Reflections remain an approximation over
-  the visually displaced ocean surface.
-- Terrain shapes and their collision surfaces changed together; the central
-  cruise route remains open. Ocean waves remain visual. The planet, distant
-  asteroids and orbital station remain scenery outside the forward-flight
-  combat corridor. Explosions are bounded particle effects, not fluid physics.
-- Tests use a software GPU. Physical gaming-PC frame rates have not been
-  measured. Low, Balanced and High remain available, with HDR passes bypassed
-  when floating-point render targets are unsupported.
-- Normal cannon sound remains synthesized; space laser audio is unchanged.
-  Tests verify signal generation and levels, not subjective sound quality.
-- Live email, Google and Facebook sign-in require the owner's Supabase setup.
-  The supplied public configuration remains empty. Account tests simulate
-  provider responses; live authentication delivery is not verified.
-
-The source and release ZIPs are delivered through GitHub. No Netlify deployment
-is performed as part of this update.
+- Headless Chrome in the build VM refused to start with “Hatch WebGL domain
+  policy is required for browser startup”; this was not bypassed. Therefore
+  there is **no browser console, screenshot, GPU shader-compile, frame-time,
+  play, mobile-device or ear verification** for this checkpoint. GLSL changes
+  were kept small, uniform-gated and statically reviewed, but a real GPU pass
+  is still required before calling the visuals proven.
+- High/Ultra cloud detail adds one 3D-noise tap per occupied march sample and
+  dual bloom adds two eighth-resolution passes; performance must be measured
+  on hardware.

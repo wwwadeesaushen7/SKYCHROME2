@@ -366,7 +366,7 @@ function Bs(i) {
     mapId: a.id,
     region: a.region,
     type: "Ranked · Mixed AI operation",
-    description: `Finish ${t} varied stages in ${a.name}: ${o} hostiles, ${r} gates and special objectives. Win for 120–150 RP; defeat or leaving costs 45 RP. Higher ranks add stronger attacks and tighter routes.`,
+    description: `Finish ${t} varied stages in ${a.name}: ${o} hostiles, ${r} gates and special objectives. Win for 150 RP; defeat or leaving costs up to 45 RP. Higher ranks add stronger attacks and tighter routes.`,
     kills: o,
     rings: r,
     stages: n,
@@ -409,6 +409,7 @@ function os() {
     // v3.6.0 Neon Canyon best run (null until first completion; old
     // saves without the field load with the default).
     cityBest: null,
+    bestScore: 0,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -478,6 +479,15 @@ function Q(i) {
               null,
           }
         : null),
+    // Personal best is stored, not derived from the 30-flight history;
+    // legacy saves seed it from everything still on record.
+    (e.bestScore = Math.max(
+      N(i.bestScore),
+      0,
+      ...e.history.map((t) => t.score),
+      ...Object.values(e.levels).map((t) => t.score),
+      e.cityBest?.score || 0,
+    )),
     (e.updatedAt = Number.isFinite(Date.parse(i.updatedAt))
       ? new Date(i.updatedAt).toISOString()
       : e.updatedAt),
@@ -546,11 +556,15 @@ function ma(i, e) {
   return (
     e.mode === "ranked" &&
       ((r = n
-        ? 120 + Math.min(30, Math.floor(N(e.score) / 500))
+        ? Math.min(
+            120 + Math.min(30, Math.floor(N(e.score) / 500)),
+            1e6 - s.rankPoints,
+          )
         : -Math.min(45, s.rankPoints)),
       (s.rankPoints += r),
       (s.peakRankPoints = Math.max(s.peakRankPoints, s.rankPoints)),
       (s.activeRanked === e.id && (s.activeRanked = null))),
+    (s.bestScore = Math.max(s.bestScore || 0, N(e.score))),
     s.stats.flights++,
     (s.stats.wins += n ? 1 : 0),
     (s.stats.kills += N(e.kills)),

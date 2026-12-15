@@ -19,7 +19,7 @@ function track(promise, name) {
     })
     .finally(() => visualAssets.pending--);
 }
-function image(name, color = false) {
+function image(name, color = false, normal = false) {
   if (cache.has(name)) return cache.get(name);
   const texture = new T.Texture();
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
@@ -27,6 +27,16 @@ function image(name, color = false) {
   texture.minFilter = T.LinearMipmapLinearFilter;
   texture.anisotropy = 16;
   if (color) texture.colorSpace = T.SRGBColorSpace;
+  // Neutral 1x1 placeholder: Three's empty texture is (0,0,0,0), so a
+  // permanently failed map would black out unconditional consumers
+  // (Space rocks), decode as a (-1,-1,-1) normal and zero roughness.
+  // loaded stays false, so terrain photographic blend is unchanged.
+  texture.image = {
+    data: new Uint8Array(normal ? [128, 128, 255, 255] : [255, 255, 255, 255]),
+    width: 1,
+    height: 1,
+  };
+  texture.needsUpdate = true;
   const ready = track(
     new Promise((resolve, reject) => {
       const bitmap = new Image();
@@ -55,12 +65,12 @@ export function photographicTerrain(mapId, activate = true) {
   if (!terrain) {
     terrain = {
       rock: image("rock-color.png", true),
-      normal: image("rock-normal.png"),
+      normal: image("rock-normal.png", false, true),
       rough: image("rock-rough.png"),
       grass: image("grass-color.jpg", true),
       sand: image("sand-color.jpg", true),
       ice: image("ice-color.jpg", true),
-      iceNormal: image("ice-normal.jpg"),
+      iceNormal: image("ice-normal.jpg", false, true),
       iceRough: image("ice-rough.jpg"),
     };
     Promise.allSettled(Object.values(terrain).map((v) => v.ready)).then(() => {

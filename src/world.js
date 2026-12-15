@@ -92,8 +92,12 @@ export class UpgradeRenderer {
     this.lighting = {};
     loadLighting(owner, (name, environment) => {
       this.lighting[name] = environment;
-      if (name === "hangar")
+      if (name === "hangar") {
         owner.hangar.scene.environment = environment.texture;
+        // The initial cubemap PMREM target is now unused; free it once.
+        owner.hangarEnvironment?.dispose();
+        owner.hangarEnvironment = null;
+      }
     });
     // The hangar's key light now casts a real aircraft shadow onto its floor.
     const key = owner.hangar.scene.children.find((o) => o.isDirectionalLight);
@@ -634,7 +638,7 @@ export class UpgradeRenderer {
       // Fresnel atmosphere rim + terminator warmth on the planet itself.
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <opaque_fragment>",
-        "float planetFresnel=pow(1.-abs(dot(normalize(normal),normalize(vViewPosition))),3.);float planetDay=smoothstep(-.35,.45,dot(normalize(planetNormal),planetSun));outgoingLight+=vec3(.16,.38,.85)*planetFresnel*(.12+planetDay*.75);outgoingLight+=vec3(.5,.2,.06)*pow(1.-abs(dot(normalize(planetNormal),planetSun)),8.)*.35;\n#include <opaque_fragment>",
+        "float planetFresnel=pow(max(0.,1.-abs(dot(normalize(normal),normalize(vViewPosition)))),3.);float planetDay=smoothstep(-.35,.45,dot(normalize(planetNormal),planetSun));outgoingLight+=vec3(.16,.38,.85)*planetFresnel*(.12+planetDay*.75);outgoingLight+=vec3(.5,.2,.06)*pow(max(0.,1.-abs(dot(normalize(planetNormal),planetSun))),8.)*.35;\n#include <opaque_fragment>",
       );
     };
     this.planet.material.customProgramCacheKey = () =>
@@ -665,7 +669,7 @@ export class UpgradeRenderer {
         vertexShader:
           "varying vec3 n;varying vec3 v;varying vec3 wn;void main(){vec4 p=modelViewMatrix*vec4(position,1.);n=normalize(normalMatrix*normal);wn=mat3(modelMatrix)*normal;v=normalize(-p.xyz);gl_Position=projectionMatrix*p;}",
         fragmentShader:
-          "varying vec3 n;varying vec3 v;varying vec3 wn;uniform vec3 sun;void main(){float rim=pow(1.-abs(dot(normalize(n),normalize(v))),3.5);float daylight=smoothstep(-.4,.5,dot(normalize(wn),sun));gl_FragColor=vec4(mix(vec3(.07,.16,.4),vec3(.22,.56,1.),daylight),rim*(.15+daylight*.65));}",
+          "varying vec3 n;varying vec3 v;varying vec3 wn;uniform vec3 sun;void main(){float rim=pow(max(0.,1.-abs(dot(normalize(n),normalize(v)))),3.5);float daylight=smoothstep(-.4,.5,dot(normalize(wn),sun));gl_FragColor=vec4(mix(vec3(.07,.16,.4),vec3(.22,.56,1.),daylight),rim*(.15+daylight*.65));}",
       }),
     );
     atmosphere.position.copy(this.planet.position);

@@ -1391,6 +1391,7 @@ class Ma {
       (this.renderer.toneMapping = Ri),
       (this.renderer.toneMappingExposure = 0.95),
       e.appendChild(this.renderer.domElement),
+      this.renderer.domElement.setAttribute("role", "img"),
       this.renderer.domElement.setAttribute(
         "aria-label",
         "3D flight over the Azure archipelago",
@@ -2768,7 +2769,7 @@ class Oa {
       });
   }
   syncMusic() {
-    if (!this.context) return;
+    if (!this.context || this.silenced) return;
     const e = this.settings,
       s =
         e.musicEnabled &&
@@ -2938,7 +2939,9 @@ class Oa {
   }) {
     if (
       !this.context ||
+      this.context.state !== "running" ||
       this.settings.muted ||
+      this.settings.volume === 0 ||
       this.settings.sfxVolume === 0 ||
       this.voices.size >= 24
     )
@@ -3181,7 +3184,16 @@ class Oa {
         }, 1e4)),
         !0);
   }
+  // Context loss is reload-only recovery; stop engine/music instead of
+  // droning behind the overlay, and never resume them.
+  silence() {
+    if (this.silenced) return;
+    this.silenced = !0;
+    for (const e of Object.values(this.tracks)) e.player.pause();
+    this.context?.suspend().catch(() => {});
+  }
   visibility() {
+    if (this.silenced) return;
     if (document.hidden) {
       for (const e of Object.values(this.tracks)) e.player.pause();
       this.context?.suspend().catch(() => {});
@@ -3723,7 +3735,7 @@ function Ua({
     (n(
       "RANKED SORTIES · AI OPPONENTS",
       "Rise through the ranks.",
-      `<div class="rank-hero" style="--rank-color:${S.color}">${s("shield")}<div><small>CURRENT RANK</small><h3>${S.name}</h3><strong>${b.rankPoints.toLocaleString()} RP</strong></div></div><p class="modal-description">Operations with 3–5 varied stages against AI pilots. Complete every displayed combat, route, scan and marked-ace objective to win; a running timer never awards victory. Win for 120–150 RP; a defeat, crash, abandoned match, or interrupted ranked flight costs up to 45 RP. Difficulty scales with your current rank. Campaign and quick flights do not change RP.</p><p class="rank-next">${M ? `${M.points - b.rankPoints} RP to ${M.name}` : "Legend achieved. The sky knows your name."} · Best: ${De(b.peakRankPoints).name}</p><div class="rank-ladder">${Ge.map(
+      `<div class="rank-hero" style="--rank-color:${S.color}">${s("shield")}<div><small>CURRENT RANK</small><h3>${S.name}</h3><strong>${b.rankPoints.toLocaleString()} RP</strong></div></div><p class="modal-description">Operations with 3–5 varied stages against AI pilots. Complete every displayed combat, route, scan and marked-ace objective to win; a running timer never awards victory. Win for 150 RP; a defeat, crash, abandoned match, or interrupted ranked flight costs up to 45 RP. Difficulty scales with your current rank. Campaign and quick flights do not change RP.</p><p class="rank-next">${M ? `${M.points - b.rankPoints} RP to ${M.name}` : "Legend achieved. The sky knows your name."} · Best: ${De(b.peakRankPoints).name}</p><div class="rank-ladder">${Ge.map(
         ($) => {
           const z = W.find((T) => T.rank === $.id),
             k = b.peakRankPoints >= $.points;
@@ -3759,10 +3771,7 @@ function Ua({
         `${Object.keys(b.levels).length} / 100`),
       (l("#skin-count").textContent =
         `${W.filter((M) => xe(b, M)).length} / ${W.length} skins`),
-      (l("#best-score").textContent = Math.max(
-        0,
-        ...b.history.map((M) => M.score),
-      ).toLocaleString()),
+      (l("#best-score").textContent = (b.bestScore || 0).toLocaleString()),
       (l("#log-count").textContent = b.history.length),
       (l("#account-button").firstChild.textContent = (e.user, "P1")),
       w());
@@ -4134,6 +4143,10 @@ class _a {
   }
   start() {
     (this.reset(), (this.aim = { x: 0, y: 0 }), (this.lockId = null));
+  }
+  // Camera switch must not release every held finger's capture.
+  resetAim() {
+    ((this.aim = { x: 0, y: 0 }), (this.lockId = null), (this.lastTime = 0));
   }
   candidates() {
     const e = this.getSim(),
@@ -4635,7 +4648,7 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.3</span></div></section>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.4</span></div></section>
   <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
@@ -4669,7 +4682,7 @@ g("#app").innerHTML = `
   <section class="info-row" aria-label="Flight information">
     <button class="info-card controls-info" id="controls-card"><span class="info-icon">${A("keys")}</span><div><span class="eyebrow">YOU’RE IN CONTROL</span><div class="keys-summary"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Steer</span><span><kbd>SPACE</kbd> Fire</span><span><kbd>⇧</kbd> Boost</span></div></div><span class="info-link">All controls ${A("arrow")}</span></button>
     <button class="info-card performance-info" id="performance-card"><span class="info-icon">${A("bolt")}</span><div><span class="eyebrow">BIG SKIES. SMALL FOOTPRINT.</span><p>Detailed worlds. Scalable performance.</p></div><span class="performance-badge" id="quality-badge">BALANCED</span></button>
-    <button class="info-card best-info" id="best-card"><span class="info-icon">${A("trophy")}</span><div><span class="eyebrow">YOUR PERSONAL BEST</span><p><strong id="best-score">${Math.max(0, ...ot.map((i) => i.score)).toLocaleString()}</strong> <span>PTS</span></p></div>${A("chevron")}</button>
+    <button class="info-card best-info" id="best-card"><span class="info-icon">${A("trophy")}</span><div><span class="eyebrow">YOUR PERSONAL BEST</span><p><strong id="best-score">${(P.profile.bestScore || 0).toLocaleString()}</strong> <span>PTS</span></p></div>${A("chevron")}</button>
   </section>
   <footer><span>DESIGNED FOR THE LOVE OF FLIGHT.</span><span class="footer-message">${A("headphones")} Headphones on. World off.</span><span>SKYCHROME <b>©</b> ${new Date().getFullYear()}</span></footer>
 </main>
@@ -4907,6 +4920,10 @@ async function ti() {
 }
 async function es() {
   if (!R || Nt) return;
+  if (R.contextLost) {
+    ne("Graphics context lost — reload to fly again.");
+    return;
+  }
   if (lt.status === "loading") {
     ne("Restoring your player save. Launch again in a moment.");
     return;
@@ -4997,7 +5014,8 @@ function fe() {
     g("#resume-button").focus({ preventScroll: !0 }));
 }
 async function si() {
-  if (C !== "paused" || Bt) return;
+  if (C !== "paused" || Bt || R?.contextLost) return;
+  (G.clear(), (H.fire = !1));
   ((Bt = !0), (We = !0));
   const i = g("#resume-button");
   i && (i.disabled = !0);
@@ -5038,7 +5056,7 @@ function hs() {
     ),
     (g("#stay-flight").onclick = () => ke()),
     (g("#confirm-exit").onclick = () => {
-      (ni("practice"), ke(), ii());
+      (ni(x.mode === "ranked" || f.status === "lost" ? "lost" : "practice"), ke(), ii());
     }));
 }
 function ai(i, e, s, t) {
@@ -5136,7 +5154,7 @@ function li(i) {
   document.querySelector("#flight-stage").classList.toggle("cockpit-active", i);
   ((_e = i),
     (H.active = !1),
-    K.enabled && K.start(),
+    K.enabled && K.resetAim(),
     (R && (R.needsRender = !0)),
     ri());
 }
@@ -5174,7 +5192,7 @@ function It() {
   <div class="setting-label"><strong>Graphics quality</strong><span id="quality-description">${Rs(E.quality)}</span></div>
   <div class="quality-options">${["low", "balanced", "high", "ultra"].map((i) => `<button class="quality-option ${E.quality === i ? "selected" : ""}" data-quality="${i}" aria-pressed="${E.quality === i}">${A(i === "low" ? "bolt" : i === "balanced" ? "mountain" : "plane")}<strong>${i === "low" ? "Low" : i === "balanced" ? "Balanced" : i === "high" ? "High" : "Ultra"}</strong><small>${i === "low" ? "Battery saver" : i === "balanced" ? "Everyday flying" : i === "high" ? "16 GB PC + GPU" : "Maximum realism"}</small></button>`).join("")}</div>
   <label class="setting-row"><div><strong>Auto quality (optional speed trade)</strong><small>Off by default: the game renders exactly at your selected tier. Turn on only if you prefer smoothness over quality — internal resolution, clouds, reflections and shadows then step down as needed to hold frame rate, and back up with headroom.</small></div><input class="toggle" type="checkbox" id="adaptive-toggle" ${E.adaptiveResolution ? "checked" : ""}/></label>
-  <p class="graphics-status" id="graphics-status" role="status">${Js()}</p>
+  <p class="graphics-status" id="graphics-status">${Js()}</p>
   <button class="secondary-button" id="fps-boost">${A("bolt")} Boost FPS · Low + Auto quality</button>
   <div class="setting-row"><div><strong>Master volume</strong><small>Overall level for music and sound effects</small></div><input type="range" id="volume" aria-label="Master volume" min="0" max="100" value="${E.volume * 100}" /><span id="volume-value">${Math.round(E.volume * 100)}%</span></div>
   <label class="setting-row"><div><strong>Sound enabled</strong><small>Layered jet roar, turbine whine, wind, cannons and spatial flybys</small></div><input class="toggle" type="checkbox" id="sound-toggle" ${E.muted ? "" : "checked"}/></label>
@@ -5303,7 +5321,7 @@ function Xe() {
     )
       .map(
         ([i, e]) =>
-          `<div><span>${e}</span><button class="key-bind" data-bind="${i}" aria-label="Remap ${e}">${te(E.keys[i])}</button></div>`,
+          `<div><span>${e}</span><button class="key-bind" data-bind="${i}" aria-label="Remap ${e}, currently ${te(E.keys[i])}">${te(E.keys[i])}</button></div>`,
       )
       .join(
         "",
@@ -5317,7 +5335,8 @@ function Xe() {
               .querySelectorAll("[data-bind]")
               .forEach((e) => e.classList.remove("listening")),
             i.classList.add("listening"),
-            (i.textContent = "PRESS KEY…"));
+            (i.textContent = "PRESS KEY…"),
+            i.setAttribute("aria-label", "Press a key for this control"));
         }),
     ),
     (g("#reset-controls").onclick = () => {
@@ -5715,7 +5734,7 @@ window.addEventListener("keydown", (i) => {
   }
   if (!g("#modal").open) {
     if (
-      (C !== "deck" &&
+      (C === "playing" &&
         [
           "Space",
           "ArrowUp",
@@ -5805,6 +5824,7 @@ function ui(i) {
     (H.y = 1 - ((i.clientY - e.top) / e.height) * 2),
     (H.active = !0));
 }
+Me.addEventListener("contextmenu", (i) => i.preventDefault());
 Me.addEventListener("pointermove", (i) => {
   i.pointerType === "mouse" &&
     C === "playing" &&
@@ -5933,6 +5953,7 @@ function pi(i) {
   if (document.hidden || R.contextLost) {
     // v3.11.0: a GPU reset must freeze the sortie, not let it crash
     // or expire unseen behind the context-lost overlay.
+    R.contextLost && q.silence();
     ve = 0;
     return;
   }
@@ -6036,7 +6057,7 @@ try {
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.11.3",
+      version: "3.11.4",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,

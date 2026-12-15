@@ -2,8 +2,8 @@
 
 ## Exact checkpoint
 
-- **v3.11.3 Round 4**, local tested checkpoint made 2026-12-15 from v3.11.2
-  Round 3 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
+- **v3.11.4 Round 5**, local tested checkpoint made 2026-12-15 from v3.11.3
+  Round 4 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
   originals were not modified. No optimisation downgrade was made.
 - Changes: see `CHANGELOG.md`. Tests and limits: see `VALIDATION.md`.
 - **Not GPU/browser/play/ear verified** (headless Chrome WebGL policy block in
@@ -51,7 +51,11 @@ the exact supplied vendored chunk.
    airframe/skin still synthesise 4096 CPU arrays (direct sub-4096 synthesis
    proven not output-equivalent; streaming only if device memory evidence
    requires it). No SPA rewrite: the game has no client router.
-7. Then, if GPU evidence is clean: cockpit/effects detail, sky/horizon and
+7. Ocean shader still receives raw endless distance (float32 jitter
+   after ~49 min free flight); fix with exact 1000-unit ripple/sparkle
+   reduction + CPU Gerstner phases, never a 3900 wrap. High/Ultra water
+   specular AA from normal variance is designed but needs GPU evidence.
+8. Then, if GPU evidence is clean: cockpit/effects detail, sky/horizon and
    city material refinement, always High/Ultra-first with Low/Balanced intact.
 
 ## Stop / resume

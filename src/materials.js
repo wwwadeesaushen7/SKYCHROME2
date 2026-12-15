@@ -578,7 +578,7 @@ export function upgradeSky(material) {
     `
     varying vec3 skyRay; uniform vec3 top,horizon,sunDirection,sunColor; uniform float time,detail,starAmount;
     void main(){
-      vec3 ray=normalize(skyRay);float altitude=max(ray.y,0.);float mu=dot(ray,sunDirection);
+      vec3 ray=normalize(skyRay);float altitude=clamp(ray.y,0.,1.);float mu=dot(ray,sunDirection);
       vec3 color=mix(horizon,top,pow(smoothstep(0.,.55,altitude),.6));
       // Rayleigh-style blue deepening overhead, warm aerosol band at the
       // horizon and a two-lobe Mie forward-scatter around the sun.
@@ -733,7 +733,7 @@ export function upgradeWater(material) {
       vec4 f2=texture2D(ripple,p*1.35+vec2(-time*.11,time*.09));
       vec2 slope=vSlope+(a.rg+b.gr-1.)*(.17*nearDetail+.02)+(c2.rg-.5)*.13*nearDetail+(d2.gr-.5)*.07*nearDetail+(e2.rg-.5)*.04*nearDetail+(f2.rg-.5)*.022*nearDetail;
       vec3 normal=normalize(vec3(-slope.x,1.,-slope.y));vec3 view=normalize(eye-vWorld);
-      float fresnel=.02+.98*pow(1.-max(dot(normal,view),0.),5.);
+      float fresnel=.02+.98*pow(max(0.,1.-max(dot(normal,view),0.)),5.);
       // Reflection factor: physical fresnel, lifted slightly so sky,
       // island and jet reflections read from flight altitude too.
       float reflectMix=clamp(fresnel*1.25+.05,0.,1.);
@@ -788,8 +788,10 @@ export function planetTextures(width = 1024, height = 512) {
     cities = albedo.slice();
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
-      const latitude = (y / (height - 1) - 0.5) * Math.PI,
-        longitude = (x / (width - 1)) * Math.PI * 2;
+      // Texel centres: (width-1) duplicated the seam column under
+      // RepeatWrapping, smearing one texel interval.
+      const latitude = ((y + 0.5) / height - 0.5) * Math.PI,
+        longitude = ((x + 0.5) / width) * Math.PI * 2;
       const dx = Math.cos(latitude) * Math.cos(longitude),
         dy = Math.sin(latitude),
         dz = Math.cos(latitude) * Math.sin(longitude);
@@ -863,8 +865,8 @@ export function nebulaTexture() {
     data = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      const u = (x / (w - 1)) * Math.PI * 2,
-        v = (y / (h - 1)) * Math.PI;
+      const u = ((x + 0.5) / w) * Math.PI * 2,
+        v = ((y + 0.5) / h) * Math.PI;
       const dx = Math.sin(v) * Math.cos(u),
         dy = Math.cos(v),
         dz = Math.sin(v) * Math.sin(u);

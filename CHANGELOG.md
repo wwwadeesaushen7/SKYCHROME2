@@ -1,5 +1,32 @@
 # Changelog
 
+## 3.11.4 — Round 5 (verified audit fixes)
+
+- Personal best is a stored field seeded from legacy history/levels/city,
+  so it no longer drops when the 30-flight history truncates. Leaving a
+  ranked (or already-lost) sortie records "lost", ranked copy says the
+  reachable 150 RP / up to 45, and the 1,000,000 RP cap reports only RP
+  actually granted. No balance change.
+- Context loss: launch/resume are blocked (no ranked lease for a sortie
+  that can never fly) and engine/music are silenced for good behind the
+  reload overlay. Touch camera switch resets aim only, not every held
+  finger. Space/arrows are only suppressed while playing, so Space
+  activates focused pause/result buttons. No context menu over the
+  flight stage. One-shot voices require a running audio context.
+- Failed photographic textures keep neutral placeholders (white / flat
+  normal) instead of Three's black empty texture; terrain blend still
+  falls back. GLSL pow() bases clamped (sky altitude, water/planet/
+  atmosphere Fresnel). Planet/nebula texel centres fix the duplicated
+  seam. Buried detail candidates no longer consume tree/rock caps.
+  Initial hangar PMREM target disposed after HDR replacement.
+- Accessibility: graphics readout is not a live region, remap labels
+  name the current key and listening state, canvas has role="img".
+- Queued, not done: ocean shader raw endless distance (needs exact
+  1000-unit ripple/sparkle reduction plus CPU Gerstner phases, not a
+  3900 wrap), High/Ultra water specular AA pending GPU evidence,
+  flight G, enemy bounds, screenshot layout, hybrid touch.
+  No GPU/browser/play/ear verification.
+
 ## 3.11.3 — Round 4 (deep audit fixes)
 
 - Ranked lease is acquired and null-checked before the fullscreen await, so

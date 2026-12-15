@@ -361,7 +361,6 @@ export function planDetailPlacements(mapId, islands, heightAt, perIslandCap = 17
           acc += rule.share / shareSum;
           if (roll <= acc) { kind = rule.kind; break; }
         }
-        trees++;
       } else {
         if (rocks >= rockCap) continue;
         // v3.9.0: rocks had no slope limit and cantilevered over
@@ -369,7 +368,6 @@ export function planDetailPlacements(mapId, islands, heightAt, perIslandCap = 17
         if (slope > 1.2) continue;
         if (slope < 0.12 && detailHash(attempt, island.id, 311) > 0.35) continue;
         kind = "rock";
-        rocks++;
       }
       // v3.9.0: neighbouring island meshes overlap; reject spots
       // where another island's surface is above this one, or the
@@ -387,6 +385,9 @@ export function planDetailPlacements(mapId, islands, heightAt, perIslandCap = 17
         if (oh > h + 0.5) { buried = true; break; }
       }
       if (buried) continue;
+      // Count only accepted placements; buried candidates used to
+      // consume the per-island cap (3 missing glacier instances).
+      kind === "rock" ? rocks++ : trees++;
       islandPlacements.push({
         slope,
         kind,

@@ -448,6 +448,12 @@ export function cityEnemySpawn(buildings, playerDistance, side = 1, slot = 0) {
   return { x, y, distance, z: -(distance - playerDistance) };
 }
 
+// Canonical whole-second city time: medal, score, display and the saved
+// best must all use this, or 125.4s stored silver against a 125s best.
+export function cityEffectiveSeconds(time, penalty = 0) {
+  return Math.round(time + penalty);
+}
+
 export function cityMedal(effectiveSeconds) {
   for (const medal of CITY_MEDALS)
     if (effectiveSeconds <= medal.seconds) return medal;

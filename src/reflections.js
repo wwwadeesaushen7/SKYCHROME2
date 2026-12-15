@@ -1,5 +1,6 @@
 import * as T from "./three.js";
 import { qualityPreset } from "./graphics-quality.js";
+import { fitDimensions } from "./texture-limits.js";
 
 // v3.9.0 planar water reflection: Balanced 1280x720, High 1920x1080,
 // Ultra 2560x1440, refreshed every frame on every tier that has it
@@ -54,41 +55,44 @@ export class WaterReflection {
       reflectionStrength: { value: 0 },
       reflectionDetail: { value: 0 },
     });
-    m.vertexShader =
-      "uniform mat4 reflectionMatrix;varying vec4 reflectedPosition;\n" +
-      m.vertexShader;
-    m.vertexShader = m.vertexShader.replace(
-      "vWorld=world.xyz;",
-      "vWorld=world.xyz;reflectedPosition=reflectionMatrix*world;",
-    );
-    m.fragmentShader =
-      "uniform sampler2D reflectionMap;uniform float reflectionStrength,reflectionDetail;varying vec4 reflectedPosition;\n" +
-      m.fragmentShader;
-    m.fragmentShader = m.fragmentShader.replace(
-      "vec3 color=mix(waterColor",
-      `if(reflectionStrength>.5&&reflectedPosition.w>0.){
-      vec2 ruv=reflectedPosition.xy/reflectedPosition.w+slope*.035*(.35+nearDetail*.65);
-      float border=smoothstep(0.,.035,ruv.x)*smoothstep(0.,.035,ruv.y)*(1.-smoothstep(.965,1.,ruv.x))*(1.-smoothstep(.965,1.,ruv.y));
-      vec2 spread=vec2(.0012,.0005)*(1.+nearDetail*.6);
-      vec3 reflected=texture2D(reflectionMap,clamp(ruv,vec2(.001),vec2(.999))).rgb*2.;
-      reflected+=texture2D(reflectionMap,clamp(ruv+spread,vec2(.001),vec2(.999))).rgb;
-      reflected+=texture2D(reflectionMap,clamp(ruv-spread,vec2(.001),vec2(.999))).rgb;
-      reflected+=texture2D(reflectionMap,clamp(ruv+spread*vec2(-1.,1.),vec2(.001),vec2(.999))).rgb;
-      reflected+=texture2D(reflectionMap,clamp(ruv+spread*vec2(1.,-1.),vec2(.001),vec2(.999))).rgb;
-      float reflWeight=6.;
-      if(reflectionDetail>.5){vec2 farSpread=spread*(2.+(1.-nearDetail)*2.);
-       reflected+=texture2D(reflectionMap,clamp(ruv+vec2(farSpread.x,0.),vec2(.001),vec2(.999))).rgb;
-       reflected+=texture2D(reflectionMap,clamp(ruv-vec2(farSpread.x,0.),vec2(.001),vec2(.999))).rgb;
-       reflected+=texture2D(reflectionMap,clamp(ruv+vec2(0.,farSpread.y),vec2(.001),vec2(.999))).rgb;
-       reflected+=texture2D(reflectionMap,clamp(ruv-vec2(0.,farSpread.y),vec2(.001),vec2(.999))).rgb;
-       reflected+=texture2D(reflectionMap,clamp(ruv+farSpread,vec2(.001),vec2(.999))).rgb;
-       reflected+=texture2D(reflectionMap,clamp(ruv-farSpread,vec2(.001),vec2(.999))).rgb;
-       reflWeight=12.;}
-      // Reflection target is linear HDR (not tone-mapped); no gamma lift.
-      reflected=max(reflected/reflWeight,vec3(0.))*1.08;
-      reflection=mix(reflection,reflected,border*.92);
-    }vec3 color=mix(waterColor`,
-    );
+    // Uniforms above always rebind; patch shader text only once.
+    if (!m.fragmentShader.includes("uniform sampler2D reflectionMap;")) {
+      m.vertexShader =
+        "uniform mat4 reflectionMatrix;varying vec4 reflectedPosition;\n" +
+        m.vertexShader;
+      m.vertexShader = m.vertexShader.replace(
+        "vWorld=world.xyz;",
+        "vWorld=world.xyz;reflectedPosition=reflectionMatrix*world;",
+      );
+      m.fragmentShader =
+        "uniform sampler2D reflectionMap;uniform float reflectionStrength,reflectionDetail;varying vec4 reflectedPosition;\n" +
+        m.fragmentShader;
+      m.fragmentShader = m.fragmentShader.replace(
+        "vec3 color=mix(waterColor",
+        `if(reflectionStrength>.5&&reflectedPosition.w>0.){
+        vec2 ruv=reflectedPosition.xy/reflectedPosition.w+slope*.035*(.35+nearDetail*.65);
+        float border=smoothstep(0.,.035,ruv.x)*smoothstep(0.,.035,ruv.y)*(1.-smoothstep(.965,1.,ruv.x))*(1.-smoothstep(.965,1.,ruv.y));
+        vec2 spread=vec2(.0012,.0005)*(1.+nearDetail*.6);
+        vec3 reflected=texture2D(reflectionMap,clamp(ruv,vec2(.001),vec2(.999))).rgb*2.;
+        reflected+=texture2D(reflectionMap,clamp(ruv+spread,vec2(.001),vec2(.999))).rgb;
+        reflected+=texture2D(reflectionMap,clamp(ruv-spread,vec2(.001),vec2(.999))).rgb;
+        reflected+=texture2D(reflectionMap,clamp(ruv+spread*vec2(-1.,1.),vec2(.001),vec2(.999))).rgb;
+        reflected+=texture2D(reflectionMap,clamp(ruv+spread*vec2(1.,-1.),vec2(.001),vec2(.999))).rgb;
+        float reflWeight=6.;
+        if(reflectionDetail>.5){vec2 farSpread=spread*(2.+(1.-nearDetail)*2.);
+         reflected+=texture2D(reflectionMap,clamp(ruv+vec2(farSpread.x,0.),vec2(.001),vec2(.999))).rgb;
+         reflected+=texture2D(reflectionMap,clamp(ruv-vec2(farSpread.x,0.),vec2(.001),vec2(.999))).rgb;
+         reflected+=texture2D(reflectionMap,clamp(ruv+vec2(0.,farSpread.y),vec2(.001),vec2(.999))).rgb;
+         reflected+=texture2D(reflectionMap,clamp(ruv-vec2(0.,farSpread.y),vec2(.001),vec2(.999))).rgb;
+         reflected+=texture2D(reflectionMap,clamp(ruv+farSpread,vec2(.001),vec2(.999))).rgb;
+         reflected+=texture2D(reflectionMap,clamp(ruv-farSpread,vec2(.001),vec2(.999))).rgb;
+         reflWeight=12.;}
+        // Reflection target is linear HDR (not tone-mapped); no gamma lift.
+        reflected=max(reflected/reflWeight,vec3(0.))*1.08;
+        reflection=mix(reflection,reflected,border*.92);
+      }vec3 color=mix(waterColor`,
+      );
+    }
     m.needsUpdate = true;
     this.frame = 0;
   }
@@ -98,8 +102,12 @@ export class WaterReflection {
       quality === "high" || quality === "ultra" ? 1 : 0;
     const preset = qualityPreset(quality);
     // Scale is 1 unless the player opted into Auto quality.
-    const w = Math.max(320, Math.round((preset.reflectionWidth || 1280) * scale)),
-      h = Math.max(180, Math.round((preset.reflectionHeight || 720) * scale));
+    const fitted = fitDimensions(
+        Math.max(320, Math.round((preset.reflectionWidth || 1280) * scale)),
+        Math.max(180, Math.round((preset.reflectionHeight || 720) * scale)),
+      ),
+      w = fitted.width,
+      h = fitted.height;
     if (this.target.width !== w || this.target.height !== h) {
       this.target.setSize(w, h);
       this.output.setSize(w, h);

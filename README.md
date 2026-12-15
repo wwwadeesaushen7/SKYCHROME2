@@ -5,7 +5,7 @@ flight, procedural aircraft/cockpit/city, volumetric clouds, planar water
 reflections and Low/Balanced/High/Ultra quality tiers. Auto quality remains
 opt-in and off by default.
 
-Current checkpoint: **v3.11.0 (Round 1)**, built from the supplied v3.10.1
+Current checkpoint: **v3.11.1 (Round 2)**, built from the supplied v3.10.1
 Netlify release. See `STATE.md`, `CHANGELOG.md` and `VALIDATION.md`.
 
 ## Build, test, serve

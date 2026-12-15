@@ -1,5 +1,6 @@
 import * as T from "./three.js";
 import { hash } from "./materials.js";
+import { fitSquareRGBA } from "./texture-limits.js";
 
 // SKYCHROME v3.4.0 airframe skin maps (all procedural, seamless tiling).
 //
@@ -807,7 +808,9 @@ export function airframeTextures() {
   const normal = normalFromHeight(height);
 
   const make = (data, size, color) => {
-    const t = new T.DataTexture(data, size, size);
+    // Artwork coordinates are absolute 4096; fit only the upload.
+    const fitted = fitSquareRGBA(data, size, { srgb: color });
+    const t = new T.DataTexture(fitted.data, fitted.size, fitted.size);
     t.wrapS = t.wrapT = T.RepeatWrapping;
     t.magFilter = T.LinearFilter;
     t.minFilter = T.LinearMipmapLinearFilter;
@@ -818,14 +821,15 @@ export function airframeTextures() {
     return t;
   };
   const orm = make(ormData, ORM_SIZE, false);
+  const panels = make(albedo, SIZE, true);
   cached = {
-    panels: make(albedo, SIZE, true),
+    panels,
     panelNormal: make(normal, SIZE, false),
     paintRoughness: orm,
     orm,
     generationMs: Math.round(performance.now() - started),
-    size: SIZE,
-    ormSize: ORM_SIZE,
+    size: panels.image.width,
+    ormSize: orm.image.width,
   };
   return cached;
 }

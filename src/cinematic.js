@@ -1,6 +1,7 @@
 import * as T from "./three.js";
 import { cloudVolume } from "./cloud-volume.js";
 import { qualityPreset } from "./graphics-quality.js";
+import { fitDimensions } from "./texture-limits.js";
 
 const fullscreenVertex = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 const common = `varying vec2 vUv;uniform sampler2D source;uniform vec2 texel;`;
@@ -53,11 +54,12 @@ void main(){
  float l=dot(c,vec3(.2126,.7152,.0722));c=mix(vec3(l),c,1.06+detail*.02);
  c+=vec3(-.004,.001,.006)*(1.-l)+vec3(.006,.003,-.002)*l*l;
  float edge=dot(vUv-.5,vUv-.5);c*=1.-edge*(.12-detail*.045);
- // Ordered dither breaks up sky/water gradient banding at 8-bit output.
- float dither=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;
- c+=dither*(1./255.)*(.6+detail);
  gl_FragColor=vec4(max(c,vec3(0.)),1.);
  #include <colorspace_fragment>
+ // Hash dither in output space (linear dither was ~10 LSB near black
+ // and almost none at white), breaking 8-bit gradient banding evenly.
+ float dither=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5;
+ gl_FragColor.rgb+=dither*(1./255.)*(.6+detail);
 }`;
 const cloudShader = `precision highp sampler3D;varying vec2 vUv;uniform sampler3D noiseVolume;uniform sampler2D depthMap;
 uniform mat4 invProjection,cameraWorld;uniform vec3 eye,sunDirection,sunColor,ambientTop,ambientBottom,fogTint;
@@ -218,9 +220,10 @@ export class CinematicRenderer {
         : []) {
         if (this.seen.has(m)) continue;
         this.seen.add(m);
-        if (
+        if (m.isShaderMaterial && m.fragmentShader.includes("cinematicHdr")) {
+          m.uniforms.cinematicHdr = this.hdr; // rebind, never stale
+        } else if (
           m.isShaderMaterial &&
-          !m.fragmentShader.includes("cinematicHdr") &&
           m.fragmentShader.includes("vec3 displayColor(vec3 c)")
         ) {
           m.uniforms.cinematicHdr = this.hdr;
@@ -288,8 +291,19 @@ export class CinematicRenderer {
       return;
     }
     this.renderer.getDrawingBufferSize(this.size);
-    const w = this.size.x,
-      h = this.size.y;
+    // Targets cannot exceed texture/renderbuffer limits; composite
+    // upscales only where full-buffer allocation was impossible.
+    const limits = [
+        this.renderer.capabilities.maxTextureSize,
+        this.owner.glDiagnostics?.maxRenderbufferSize,
+      ].filter((v) => Number.isFinite(v) && v > 0),
+      fitted = fitDimensions(
+        this.size.x,
+        this.size.y,
+        limits.length ? Math.min(...limits) : 0,
+      ),
+      w = fitted.width,
+      h = fitted.height;
     // v3.8.0 sky-clarity fix: cloud layer resolution follows the tier
     // (balanced .75, high/ultra full) and is re-checked every frame, so
     // switching quality in-session can no longer leave a stale half-res

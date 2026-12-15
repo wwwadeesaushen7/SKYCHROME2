@@ -1,5 +1,6 @@
 import * as T from "./three.js";
 import { hash } from "./materials.js";
+import { fitSquareRGBA } from "./texture-limits.js";
 
 // SKYCHROME v3.4.0 procedural skin patterns (no downloaded assets).
 //
@@ -629,7 +630,8 @@ export function skinPatternTexture(paint) {
     type, fBlobA, fBlobB, fBlobC, fFine, fGrain,
   });
 
-  const texture = new T.DataTexture(data, SIZE, SIZE);
+  const fitted = fitSquareRGBA(data, SIZE, { srgb: true });
+  const texture = new T.DataTexture(fitted.data, fitted.size, fitted.size);
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
   texture.magFilter = T.LinearFilter;
   texture.minFilter = T.LinearMipmapLinearFilter;

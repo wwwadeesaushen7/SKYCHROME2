@@ -1,5 +1,44 @@
 # Changelog
 
+## 3.11.1 — Round 2 (verified code-level fixes)
+
+- Fonts renamed to the exact hashed filenames already in SKYCHROME2
+  (`manrope-latin-wght-normal-DHIcAJRg.woff2`,
+  `space-grotesk-latin-wght-normal-BhU9QXUp.woff2`); content hashes unchanged.
+- Multi-tab saves: profiles re-read before mutation, so an idle tab no longer
+  overwrites another tab's progress, stats or city best; profile changes no
+  longer re-save that tab's stale settings; a ranked result only clears its
+  own marker. Legacy settings `null` no longer returns unvalidated history.
+- City: one canonical whole-second effective time drives medal, score,
+  display and saved best (125.49s now rounds to gold 125, matching the stored
+  convention); medals are derived from stored seconds, repairing legacy
+  silver-at-125 saves and rejecting an unbeatable 0-second best.
+- Caldera: carved crater floors are floored at 1.2 without raising low coast,
+  so animated sea crests (about -0.02) no longer clip through the bowl.
+  Mesh, collision and shoreline still share the same heights.
+- Audio: volume/mute/music controls use an audio-only settings path instead
+  of reapplying renderer settings and resizing the drawing buffer per slider
+  tick; superseded imports show no false storage toast or stale error, reset
+  storage failure is reported honestly, and stale `play()` promises cannot
+  overwrite newer status/pending.
+- Runtime textures, audio, account config and credits resolve from the built
+  module rather than the page route (no trailing-slash assumption once JS
+  loads; nested-route HTML bootstrap still needs a server rewrite).
+- Sub-4096 devices: procedural terrain synthesises at the device maximum,
+  airframe/skin DataTextures are area-downsampled (linear-light RGB for sRGB,
+  byte-linear alpha), and reflection/cinematic targets fit texture and
+  renderbuffer limits. No change on devices at or above the requested size,
+  and no quality-tier changes.
+- Photographic terrain blend follows the active map at load settlement;
+  Space rocks borrow caldera maps without changing terrain blend.
+- Composite hash dither moved to output space (it was about 10 LSB near black
+  and almost none at white in linear space); cinematic/reflection shader
+  patches are idempotent and rebind uniforms.
+- Not changed: flight handling/G units, enemy bounds/routing, bloom/cloud/
+  reflection strengths, layout needing screenshots, hybrid touch activation,
+  concurrent ranked leasing, or full renderer recreation. No GPU/browser/
+  play/ear verification; see `VALIDATION.md`.
+
 ## 3.11.0 — Round 1 (from supplied 3.10.1)
 
 ### Reconstruction

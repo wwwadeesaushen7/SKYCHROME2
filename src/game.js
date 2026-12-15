@@ -45,6 +45,8 @@ import {
   formatDiagnostics,
   attachContextLossHandlers,
 } from "./gl-init.js";
+import { assetUrl } from "./asset-url.js";
+import { setMaxTextureSize } from "./texture-limits.js";
 import "./upgrades.css";
 import {
   ShaderChunk as fi, mergeGeometries as Pe, WebGLRenderer as mi,
@@ -1360,6 +1362,7 @@ class Ma {
           }),
       })),
       (this.renderer = this.glInit.renderer),
+      setMaxTextureSize(this.renderer.capabilities.maxTextureSize),
       (this.glDiagnostics = this.glInit.diagnostics),
       (this.glFallbackUsed = this.glInit.fallbackUsed
         ? this.glInit.attempt.label
@@ -2475,7 +2478,7 @@ class Oa {
           return (
             (t.loop = !0),
             (t.preload = "none"),
-            (t.src = new URL(`./${s.path}`, location.href).href),
+            (t.src = assetUrl(s.path)),
             [
               e,
               {
@@ -2680,6 +2683,39 @@ class Oa {
       (this.mode = e),
       this.syncMusic());
   }
+  // Playback-owner token: a stale play() promise must not overwrite a
+  // newer import/replacement status or clear its pending flag.
+  startTrack(o) {
+    const playback = (o.playback = (o.playback || 0) + 1),
+      generation = o.generation,
+      currentStatus = () =>
+        playback === o.playback && generation === o.generation;
+    o.pending = !0;
+    o.player
+      .play()
+      .then(() => {
+        if (currentStatus())
+          o.status = o.custom
+            ? o.persisted
+              ? "Saved on this device"
+              : "This session only"
+            : "Built-in theme";
+      })
+      .catch((a) => {
+        if (!currentStatus()) return;
+        a.name === "NotAllowedError"
+          ? (o.status = "Tap or click to start music")
+          : a.name !== "AbortError" &&
+            (o.status =
+              "Music could not play. Choose another file or use the default.");
+      })
+      .finally(() => {
+        if (playback === o.playback) {
+          o.pending = !1;
+          this.onchange();
+        }
+      });
+  }
   syncMusic() {
     if (!this.context) return;
     const e = this.settings,
@@ -2708,26 +2744,7 @@ class Oa {
         r &&
           o.player.paused &&
           !o.pending &&
-          ((o.pending = !0),
-          o.player
-            .play()
-            .then(() => {
-              o.status = o.custom
-                ? o.persisted
-                  ? "Saved on this device"
-                  : "This session only"
-                : "Built-in theme";
-            })
-            .catch((a) => {
-              a.name === "NotAllowedError"
-                ? (o.status = "Tap or click to start music")
-                : a.name !== "AbortError" &&
-                  (o.status =
-                    "Music could not play. Choose another file or use the default.");
-            })
-            .finally(() => {
-              ((o.pending = !1), this.onchange());
-            })),
+          this.startTrack(o),
         r ||
           (s
             ? (o.pauseTimer = setTimeout(() => o.player.pause(), 1400))
@@ -3028,7 +3045,7 @@ class Oa {
     try {
       if (((o = await za(s)), n !== t.generation)) {
         URL.revokeObjectURL(o);
-        return;
+        return null; // superseded: not a storage failure
       }
       let r = !0;
       try {
@@ -3038,20 +3055,19 @@ class Oa {
       }
       if (n !== t.generation) {
         URL.revokeObjectURL(o);
-        return;
+        return null;
       }
       return (this.replaceTrack(e, o, s.name, !0, r), r);
     } catch (r) {
-      throw (
-        n === t.generation && ((t.status = r.message), this.onchange()),
-        r
-      );
+      if (n !== t.generation) return null;
+      throw (((t.status = r.message), this.onchange()), r);
     }
   }
   replaceTrack(e, s, t, n, o) {
     const r = this.tracks[e],
       a = r.url;
     (r.player.pause(),
+      (r.playback = (r.playback || 0) + 1),
       (r.pending = !1),
       (r.player.src = s),
       r.player.load(),
@@ -3081,7 +3097,7 @@ class Oa {
     }
     (this.replaceTrack(
       e,
-      new URL(`./${Dt[e].path}`, location.href).href,
+      assetUrl(Dt[e].path),
       Dt[e].name,
       !1,
       !1,
@@ -3089,6 +3105,7 @@ class Oa {
       t ||
         ((s.status = "Default restored for this session · storage unavailable"),
         this.onchange()));
+    return t;
   }
   previewTrack(e) {
     return this.settings.muted ||
@@ -3201,11 +3218,12 @@ function Da(i, e, s, t) {
         (i.init(), (r.disabled = !0));
         try {
           const h = await i.importTrack(o, c);
-          t(
-            h
-              ? "Music saved on this device."
-              : "Music loaded for this session; browser storage is unavailable.",
-          );
+          if (h !== null)
+            t(
+              h
+                ? "Music saved on this device."
+                : "Music loaded for this session; browser storage is unavailable.",
+            );
         } catch (h) {
           t(h.message);
         } finally {
@@ -3220,7 +3238,12 @@ function Da(i, e, s, t) {
       (a.onclick = async () => {
         a.disabled = !0;
         try {
-          (await i.resetTrack(o), t("Built-in music restored."));
+          const restored = await i.resetTrack(o);
+          t(
+            restored
+              ? "Built-in music restored."
+              : "Built-in music restored for this session; browser storage is unavailable.",
+          );
         } catch (c) {
           t(c.message);
         } finally {
@@ -3336,7 +3359,7 @@ class Ha {
   }
   async init() {
     try {
-      const e = new URL("./account-config.json", location.href),
+      const e = assetUrl("account-config.json"),
         s = await (await fetch(e, { cache: "no-store" })).json();
       if (!s.supabaseUrl || !s.supabasePublishableKey) {
         this.emit("disabled");
@@ -3724,7 +3747,7 @@ function Ua({
         }),
       (l("#pilot-name-form").onsubmit = (k) => {
         (k.preventDefault(),
-          i.change({ ...i.profile, name: l("#pilot-name-input").value }),
+          i.update((p) => ({ ...p, name: l("#pilot-name-input").value })),
           $("Callsign saved."));
       }),
       l("#sync-save") &&
@@ -4521,7 +4544,7 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.0</span></div></section>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.1</span></div></section>
   <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
@@ -4597,10 +4620,16 @@ const cs = Xa({
     canChangePlayer: () => C === "deck",
     toast: ne,
   });
-function Z() {
+// Audio-only path: volume sliders must not reapply renderer settings
+// (applySettings resizes and reassigns the drawing buffer every tick).
+function ZAudio() {
+  Ks("skychrome-settings", E);
+  q.set(E);
+}
+function Z(persistSettings = true) {
   updateVehicleUI();
   (cs.update(x, P.profile),
-    Ks("skychrome-settings", E),
+    persistSettings && Ks("skychrome-settings", E),
     q.set(E),
     R?.applySettings(E),
     Qa(),
@@ -5069,7 +5098,7 @@ function It() {
             (g("#quality-description").textContent = Rs(E.quality)));
         }),
     ),
-    Da(q, E, Z, ne),
+    Da(q, E, ZAudio, ne),
     K.bindSettings(),
     (g("#fps-boost").onclick = () => {
       ((E.quality = "low"),
@@ -5088,10 +5117,10 @@ function It() {
     (g("#volume").oninput = (i) => {
       ((E.volume = +i.target.value / 100),
         (g("#volume-value").textContent = `${i.target.value}%`),
-        Z());
+        ZAudio());
     }),
     (g("#sound-toggle").onchange = (i) => {
-      ((E.muted = !i.target.checked), q.init(), Z());
+      ((E.muted = !i.target.checked), q.init(), ZAudio(), Qa());
     }),
     (g("#assist-toggle").onchange = (i) => {
       ((E.assist = i.target.checked), Z());
@@ -5196,7 +5225,7 @@ function tn() {
   (Ee(
     "THE PILOT’S HANDBOOK",
     "A little flight school.",
-    `<p class="modal-description">An assisted combat flight game inspired by the original SKY CHROME Python game. Lift, drag and momentum now shape every manoeuvre.</p><div class="manual-sections"><div><span>01</span><div><h3>Find your line.</h3><p>Press V to switch between chase and a working 3D cockpit. Speed, altitude, attitude, radar, hull and energy instruments follow the simulation. Space mode uses inertial thrusters with no ground or aerodynamic stall. Use WASD or arrow keys to steer. Your jet builds momentum: climbs and hard turns bleed airspeed, while dives regain it. The instruments show actual simulated km/h and metres. G is load, V/S is climb rate, and AGL is clearance above the surface. Hold ${te(E.keys.brake)} to extend the airbrake. Below 195 km/h the wings begin losing lift; release the brake, level out and boost to recover. Sustained rolls also lose altitude. Hold ${te(E.keys.rollLeft)} / ${te(E.keys.rollRight)} to roll through 360°. Release to return smoothly to level flight; steering follows your bank and, in cockpit view, the screen rotates with the jet (FPV screen rotation in Flight settings; turn it off for a level camera). Follow the glowing green gates; each one earns 250 points and replenishes hull and boost.</p></div></div><div><span>02</span><div><h3>Own the engagement.</h3><p>Move the mouse to aim. Hold left click or Space to fire straight, converging cannon rounds. Aim at the target lead diamond; green sights indicate a nearby assisted shot. ${te(E.keys.missile)} launches a missile at your selected hostile. Each kill earns 500 points (650 for a city patrol). In Neon Canyon, hostile city patrols arrive in waves along the checkpoint course — towers give real cover from their fire and yours, checkpoints restore hull, and being shot down ends the run. Morning, Day and Night can be chosen in the briefing or Flight settings for Campaign, Ranked, Quick flight and City (Space keeps its orbital look); at night, lit windows, street lights, beacons and your backlit cockpit carry the scene. In FPV your head leans and looks into turns and sinks under G, the HUD shows a heading tape, velocity vector, bank arc and STALL/PULL UP/BRAKE warnings, and the panel shows engine, AoA and target data. The sea reflects sky, islands and jets with real waves, island shallows and surf — watch the waterline on low passes.</p></div></div><div><span>03</span><div><h3>Pick your pace.</h3><p>Hold Shift to engage afterburners. Watch your energy: empty tanks must recharge to 25%. Complete every displayed objective to win. Blue recon corridors require staying aligned at cruise speed until scanning completes; missed passes are replaced. Gold aircraft are marked aces. Terrain runs use lower gates. A fresh optional contract awards bonus points on victory. The time limit is a failure deadline, never a win condition. Press P or Escape to pause. Use Open Horizon for peaceful practice. Watch your clearance: hitting an island or the ocean destroys your aircraft. A collision with a hostile destroys both jets.</p></div></div></div><button class="secondary-button" id="manual-controls">${A("keys")} View & customize controls ${A("arrow")}</button><p class="modal-description"><a href="./credits.html" target="_blank" rel="noopener">Visual credits &amp; licenses</a></p>`,
+    `<p class="modal-description">An assisted combat flight game inspired by the original SKY CHROME Python game. Lift, drag and momentum now shape every manoeuvre.</p><div class="manual-sections"><div><span>01</span><div><h3>Find your line.</h3><p>Press V to switch between chase and a working 3D cockpit. Speed, altitude, attitude, radar, hull and energy instruments follow the simulation. Space mode uses inertial thrusters with no ground or aerodynamic stall. Use WASD or arrow keys to steer. Your jet builds momentum: climbs and hard turns bleed airspeed, while dives regain it. The instruments show actual simulated km/h and metres. G is load, V/S is climb rate, and AGL is clearance above the surface. Hold ${te(E.keys.brake)} to extend the airbrake. Below 195 km/h the wings begin losing lift; release the brake, level out and boost to recover. Sustained rolls also lose altitude. Hold ${te(E.keys.rollLeft)} / ${te(E.keys.rollRight)} to roll through 360°. Release to return smoothly to level flight; steering follows your bank and, in cockpit view, the screen rotates with the jet (FPV screen rotation in Flight settings; turn it off for a level camera). Follow the glowing green gates; each one earns 250 points and replenishes hull and boost.</p></div></div><div><span>02</span><div><h3>Own the engagement.</h3><p>Move the mouse to aim. Hold left click or Space to fire straight, converging cannon rounds. Aim at the target lead diamond; green sights indicate a nearby assisted shot. ${te(E.keys.missile)} launches a missile at your selected hostile. Each kill earns 500 points (650 for a city patrol). In Neon Canyon, hostile city patrols arrive in waves along the checkpoint course — towers give real cover from their fire and yours, checkpoints restore hull, and being shot down ends the run. Morning, Day and Night can be chosen in the briefing or Flight settings for Campaign, Ranked, Quick flight and City (Space keeps its orbital look); at night, lit windows, street lights, beacons and your backlit cockpit carry the scene. In FPV your head leans and looks into turns and sinks under G, the HUD shows a heading tape, velocity vector, bank arc and STALL/PULL UP/BRAKE warnings, and the panel shows engine, AoA and target data. The sea reflects sky, islands and jets with real waves, island shallows and surf — watch the waterline on low passes.</p></div></div><div><span>03</span><div><h3>Pick your pace.</h3><p>Hold Shift to engage afterburners. Watch your energy: empty tanks must recharge to 25%. Complete every displayed objective to win. Blue recon corridors require staying aligned at cruise speed until scanning completes; missed passes are replaced. Gold aircraft are marked aces. Terrain runs use lower gates. A fresh optional contract awards bonus points on victory. The time limit is a failure deadline, never a win condition. Press P or Escape to pause. Use Open Horizon for peaceful practice. Watch your clearance: hitting an island or the ocean destroys your aircraft. A collision with a hostile destroys both jets.</p></div></div></div><button class="secondary-button" id="manual-controls">${A("keys")} View & customize controls ${A("arrow")}</button><p class="modal-description"><a href="${assetUrl("credits.html")}" target="_blank" rel="noopener">Visual credits &amp; licenses</a></p>`,
   ),
     (g("#manual-controls").onclick = Xe));
 }
@@ -5241,7 +5270,7 @@ function ct() {
           const s = W.find((t) => t.id === e.dataset.finish);
           !s ||
             !xe(P.profile, s) ||
-            (P.change({ ...P.profile, equipped: s.id }), ct());
+            (P.update((p) => ({ ...p, equipped: s.id })), ct());
         }),
     ),
     (g("#aircraft-done").onclick = ke));
@@ -5710,7 +5739,8 @@ g("#return-button").onclick = hs;
 g("#sound-button").onclick = () => {
   ((E.muted = !E.muted),
     q.init(),
-    Z(),
+    ZAudio(),
+    Qa(),
     ne(E.muted ? "Audio muted" : "Audio enabled"));
 };
 g("#chase-view").onclick = () => li(!1);
@@ -5775,7 +5805,7 @@ g("#skins-button").onclick = ct;
 P.onchange = () => {
   ((ot = P.profile.history),
     (E.finish = P.profile.equipped),
-    Z(),
+    Z(false), // profile change must not re-save stale tab settings
     Zs(),
     lt.changed(),
     C === "deck" && (x.level > we(P.profile) ? ei("campaign") : Se(x.id)));
@@ -5902,7 +5932,7 @@ try {
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.11.0",
+      version: "3.11.1",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,

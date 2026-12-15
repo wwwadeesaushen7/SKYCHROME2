@@ -11,6 +11,7 @@ import {
   CITY_ENEMY_MAX_ACTIVE,
   CITY_KILL_SCORE,
   cityMedal,
+  cityEffectiveSeconds,
   cityScore,
   cityCoursePoint,
   cityEnemySpawn,
@@ -1041,7 +1042,7 @@ class ea {
     }
     this.syncCityRings();
     if (this.distance >= CITY_COURSE_LENGTH) {
-      this.cityEffectiveTime = this.time + this.cityPenalty;
+      this.cityEffectiveTime = cityEffectiveSeconds(this.time, this.cityPenalty);
       this.cityMedal = cityMedal(this.cityEffectiveTime);
       this.score = cityScore({
         checkpointsHit: this.checkpointsHit,

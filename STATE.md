@@ -2,16 +2,15 @@
 
 ## Exact checkpoint
 
-- **v3.11.0 Round 1**, local tested checkpoint made 2026-12-15 from the
-  supplied **v3.10.1** Netlify ZIP (newer than both GitHub repositories).
-  Supplied originals were not modified.
-- Base choice: v3.10.1 textures/audio are byte-identical to v3.10.0 and its
-  controls/simulation/quality/material/shader-heavy sources are identical;
-  it only adds WebGL startup fallback/diagnostics, context-loss handling and
-  correctly sized reflection targets. No optimisation downgrade was made.
+- **v3.11.1 Round 2**, local tested checkpoint made 2026-12-15 from v3.11.0
+  Round 1 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
+  originals were not modified. No optimisation downgrade was made.
 - Changes: see `CHANGELOG.md`. Tests and limits: see `VALIDATION.md`.
 - **Not GPU/browser/play/ear verified** (headless Chrome WebGL policy block in
-  the build VM). Do not present the new visuals as screenshot-proven.
+  the build VM). Do not present visuals or audio timing as screenshot/ear
+  proven.
+- Fonts use the exact hashed filenames already in SKYCHROME2, with unchanged
+  content, so a text snapshot needs no new binary files.
 
 ## Build / serve / test
 
@@ -29,28 +28,31 @@ the exact supplied vendored chunk.
 ## Remaining defects / risks and next-round queue
 
 1. First: real GPU/browser pass on Low/Balanced/High/Ultra — console and
-   shader errors, screenshots (hangar, islands, city, Space, cockpit, night),
-   frame times, context-loss and resize/mobile checks; tune bloom/cloud/
-   reflection strengths only from that evidence.
-2. Multi-tab profile writes can still let a stale tab overwrite newer progress
-   (needs storage-event reload/merge design).
-3. Flight load factor mixes acceleration units (vertical acceleration not
-   divided by dt); fixing changes handling, so do it only with a checked
-   flight comparison. Enemy vertical bounds in Space/high terrain likewise
-   need play testing.
-4. City medal uses unrounded time while best time records rounded seconds.
-   Some caldera crater floors sit below waterline despite the comment.
-5. Layout items needing screenshots: compact HUD coordinate system when it
-   moves parents, time-of-day selector on short landscape screens, fuselage
-   pattern markings versus loft UVs, explicit focus after modal rerender.
-6. Audio volume sliders can invoke full renderer settings application; hybrid
-   laptops may not get full touch UI; a superseded audio import can show a
-   misleading storage toast.
-7. Dither is applied in linear space; 4096 procedural terrain textures are not
-   clamped for sub-4096 devices; relative texture URLs assume an index or
-   trailing-slash route; singleton renderers lack full disposal if recreated
-   without reload.
-8. Then, if GPU evidence is clean: cockpit/effects detail, sky/horizon and
+   shader errors, screenshots (hangar, islands including caldera bowls, city,
+   Space, cockpit, night), frame times, context-loss and resize/mobile
+   checks; tune bloom/cloud/reflection strengths only from that evidence.
+   Also manually check audio sliders/import/reset and multi-tab saves.
+2. Concurrent ranked is not fixed: opening a second tab during a ranked
+   sortie can recover it as lost. Needs a lease/heartbeat or session
+   ownership design, not a timestamp patch. Signed-in cloud revision
+   conflicts and cross-tab custom-music staleness likewise need design.
+   `Ga.read()` corrupt-flag side effects on dormant account paths should be
+   fixed properly by returning flags instead of mutating.
+3. Flight load factor mixes acceleration units; fixing changes handling, so
+   only with a checked flight comparison. Enemy vertical bounds and city
+   centre-based routing helpers need play testing.
+4. Layout items needing screenshots: compact HUD coordinate system, time-of-
+   day selector on short landscape screens, fuselage pattern markings versus
+   loft UVs, explicit focus after modal rerender.
+5. Hybrid laptops: split touch capability from active input, show both key
+   remapping and touch settings, and apply mobile layout only while touch is
+   active. Needs device/screenshot validation; do not naively widen
+   `pointer:coarse`.
+6. Restore/import audio serialization; full renderer disposal/recreation
+   (currently unreachable; calling dispose alone would be fake support);
+   airframe/skin still synthesise 4096 CPU arrays before fitting uploads on
+   sub-4096 devices; nested-route HTML bootstrap needs a server rewrite.
+7. Then, if GPU evidence is clean: cockpit/effects detail, sky/horizon and
    city material refinement, always High/Ultra-first with Low/Balanced intact.
 
 ## Stop / resume

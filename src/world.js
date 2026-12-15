@@ -703,14 +703,15 @@ export class UpgradeRenderer {
       );
     }
     rockGeometry.computeVertexNormals();
+    const rockMaps = photographicTerrain("caldera", false);
     this.rocks = new T.InstancedMesh(
       rockGeometry,
       new T.MeshStandardMaterial({
         color: 0x817b73,
-        map: photographicTerrain("caldera").rock,
-        normalMap: photographicTerrain("caldera").normal,
+        map: rockMaps.rock,
+        normalMap: rockMaps.normal,
         normalScale: new T.Vector2(0.85, 0.85),
-        roughnessMap: photographicTerrain("caldera").rough,
+        roughnessMap: rockMaps.rough,
         roughness: 0.94,
       }),
       140,

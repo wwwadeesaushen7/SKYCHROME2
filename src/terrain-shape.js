@@ -103,7 +103,13 @@ export function islandHeight(x, z, island) {
   }
   if (island.mapId === "caldera") {
     const crater = Math.exp(-Math.pow(radius / 0.25, 4));
-    height = Math.max(-1.1, height - crater * island.height * 0.7); // crater floor stays above waterline
+    // Animated sea crests reach about -0.02 (mean level -2 + wave sum),
+    // so a -1.1 floor let waves clip through the bowl. Floor genuinely
+    // carved interior at 1.2, but never raise low uncarved coast.
+    height = Math.max(
+      Math.min(height, 1.2),
+      height - crater * island.height * 0.7,
+    );
   }
   return Math.max(
     -4.5,

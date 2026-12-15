@@ -51,6 +51,7 @@ import {
   Ye,
   ta,
 } from "./simulation.js";
+import { cityMedal } from "./city.js";
 const Ge = [
     { id: "cadet", name: "Cadet", points: 0, color: "#9aaca7" },
     { id: "bronze", name: "Bronze", points: 300, color: "#d6a17d" },
@@ -466,13 +467,15 @@ function Q(i) {
       i.cityBest &&
       typeof i.cityBest == "object" &&
       Number.isFinite(i.cityBest.time) &&
-      i.cityBest.time > 0
+      Math.round(i.cityBest.time) > 0
         ? {
             time: Math.min(3600, Math.round(i.cityBest.time)),
             score: N(i.cityBest.score),
-            medal: ["gold", "silver", "bronze"].includes(i.cityBest.medal)
-              ? i.cityBest.medal
-              : null,
+            // Medal is derived from the stored whole seconds; this also
+            // repairs legacy raw-time medals (only keep/upgrade if earned).
+            medal:
+              cityMedal(Math.min(3600, Math.round(i.cityBest.time)))?.id ||
+              null,
           }
         : null),
     (e.updatedAt = Number.isFinite(Date.parse(i.updatedAt))
@@ -528,13 +531,16 @@ function ma(i, e) {
   }
   if (e.mode === "city" && n) {
     const time = N(e.time, 3600);
-    if (time > 0 && (!s.cityBest || time < s.cityBest.time))
+    if (
+      time > 0 &&
+      (!s.cityBest ||
+        time < s.cityBest.time ||
+        (time === s.cityBest.time && N(e.score) > s.cityBest.score))
+    )
       s.cityBest = {
         time,
         score: N(e.score),
-        medal: ["gold", "silver", "bronze"].includes(e.medal)
-          ? e.medal
-          : null,
+        medal: cityMedal(time)?.id || null,
       };
   }
   return (
@@ -544,7 +550,7 @@ function ma(i, e) {
         : -Math.min(45, s.rankPoints)),
       (s.rankPoints += r),
       (s.peakRankPoints = Math.max(s.peakRankPoints, s.rankPoints)),
-      (s.activeRanked = null)),
+      (s.activeRanked === e.id && (s.activeRanked = null))),
     s.stats.flights++,
     (s.stats.wins += n ? 1 : 0),
     (s.stats.kills += N(e.kills)),
@@ -613,7 +619,7 @@ class Ga {
           this.storage.getItem("skychrome-settings") || "{}",
         );
         return (
-          ["arctic", "graphite", "copper"].includes(n.finish) &&
+          ["arctic", "graphite", "copper"].includes(n?.finish) &&
             (s.equipped = n.finish),
           Q(s)
         );
@@ -635,6 +641,29 @@ class Ga {
         !1
       );
     }
+  }
+  // Re-read before mutating so an idle tab cannot overwrite another
+  // tab's newer progress with its whole stale in-memory profile.
+  // Deliberately not read(): that resets corrupt-save flags and can
+  // substitute defaults/legacy data for a missing key.
+  refresh() {
+    if (this.readFailed) return;
+    let raw = null;
+    try {
+      raw = this.storage.getItem(this.key());
+      if (raw) this.profile = Q(JSON.parse(raw));
+    } catch {
+      if (raw) {
+        this.readFailed = true;
+        this.corruptRaw = raw;
+        this.error =
+          "Your saved profile could not be read. Import a backup to recover it.";
+      }
+    }
+  }
+  update(e) {
+    this.refresh();
+    this.change(e(this.profile));
   }
   change(e) {
     ((this.profile = Q(e)),
@@ -665,9 +694,10 @@ class Ga {
       this.onchange());
   }
   beginRanked(e = js()) {
-    return (this.change({ ...this.profile, activeRanked: e }), e);
+    return (this.update((p) => ({ ...p, activeRanked: e })), e);
   }
   record(e) {
+    this.refresh();
     const s = ma(this.profile, e);
     return (s.duplicate || this.change(s.profile), s);
   }

@@ -1,9 +1,10 @@
 import * as T from "./three.js";
+import { assetUrl } from "./asset-url.js";
 
 export const visualAssets = { loaded: 0, total: 0, pending: 0, errors: [] };
 export const photographicBlend = { value: 0 };
 const cache = new Map();
-const url = (name) => new URL(`./textures/${name}`, location.href).href;
+const url = (name) => assetUrl(`textures/${name}`);
 function track(promise, name) {
   visualAssets.total++;
   visualAssets.pending++;
@@ -46,7 +47,11 @@ function image(name, color = false) {
   return entry;
 }
 let terrain;
-export function photographicTerrain(mapId) {
+let activeTerrainMap;
+// activate=false only borrows textures (Space rocks); it must not change
+// the blend for the terrain map actually being shown.
+export function photographicTerrain(mapId, activate = true) {
+  if (activate) activeTerrainMap = mapId;
   if (!terrain) {
     terrain = {
       rock: image("rock-color.png", true),
@@ -58,15 +63,16 @@ export function photographicTerrain(mapId) {
       iceNormal: image("ice-normal.jpg"),
       iceRough: image("ice-rough.jpg"),
     };
-    Promise.allSettled(Object.values(terrain).map((v) => v.ready)).then(() =>
-      photographicTerrain(mapId),
-    );
+    Promise.allSettled(Object.values(terrain).map((v) => v.ready)).then(() => {
+      // Re-evaluate the map active at settlement, not the first caller.
+      if (activeTerrainMap) photographicTerrain(activeTerrainMap);
+    });
   }
   const frozen = mapId === "glacier";
   const required = frozen
     ? [terrain.ice, terrain.iceNormal, terrain.iceRough]
     : [terrain.rock, terrain.normal, terrain.rough, terrain.sand, mapId === "azure" ? terrain.grass : terrain.rock];
-  photographicBlend.value = required.every((v) => v.loaded) ? 1 : 0;
+  if (activate) photographicBlend.value = required.every((v) => v.loaded) ? 1 : 0;
   return {
     rock: (frozen ? terrain.ice : terrain.rock).texture,
     ground: (frozen

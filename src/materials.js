@@ -1,5 +1,6 @@
 import * as T from "./three.js";
 import { photographicTerrain, photographicBlend } from "./visual-assets.js";
+import { clampedTextureSize } from "./texture-limits.js";
 
 const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 const smooth = (a, b, x) => {
@@ -183,7 +184,7 @@ export function surfaceTextures(mapId = "azure") {
   if (surfaces.has(mapId)) return surfaces.get(mapId);
   const started = performance.now();
   const pal = palettes[mapId] || palettes.azure;
-  const size = SURFACE_SIZE;
+  const size = clampedTextureSize(SURFACE_SIZE);
   const grain = sharedGrain();
   const layers = [0, 1].map((layer) => {
     const base = layer ? pal.rock : pal.ground;
@@ -284,7 +285,7 @@ export function surfaceTextures(mapId = "azure") {
 
   // Fine-detail normal map from its own height field (pebble bumps,
   // crack grooves, multi-octave grain), Sobel-derived, wrap-aware.
-  const dSize = DETAIL_NORMAL_SIZE;
+  const dSize = clampedTextureSize(DETAIL_NORMAL_SIZE);
   const dHeight = new Float32Array(dSize * dSize);
   {
     const gA = expandGrid(makeGrid(9, 731), 9, dSize),
@@ -323,7 +324,8 @@ export function surfaceTextures(mapId = "azure") {
   }
   const dNormal = new Uint8Array(dSize * dSize * 4);
   {
-    const strength = 2.4;
+    // Fields are normalised by texture size; scale slope with it.
+    const strength = (2.4 * dSize) / DETAIL_NORMAL_SIZE;
     for (let y = 0; y < dSize; y++) {
       const yUp = ((y + dSize - 1) % dSize) * dSize,
         yMid = y * dSize,

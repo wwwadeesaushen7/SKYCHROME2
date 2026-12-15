@@ -44,7 +44,7 @@ test("heading ticks align to absolute headings", () => {
 test("round 4 anchors: lease order, wrap, glitter, normals, controls", async () => {
   const game=await readFile(new URL("../src/game.js",import.meta.url),"utf8");
   const es=game.slice(game.indexOf("async function es()"));
-  assert.ok(es.indexOf("P.beginRanked($t) === null") < es.indexOf("await ti()"));
+  assert.ok(es.indexOf("await P.beginRanked($t)") < es.indexOf("await ti()"));
   assert.ok(game.includes("worldPosition.z+=${wrap}"));
   assert.ok(game.includes("this.worldDistance.value = ((c % ae) + ae) % ae"));
   assert.ok(game.includes("rawSnapshot"));

@@ -46,6 +46,7 @@ import {
   attachContextLossHandlers,
 } from "./gl-init.js";
 import { assetUrl } from "./asset-url.js";
+import { fetchThenPlanAccountLoad } from "./account-load.js";
 import { setMaxTextureSize } from "./texture-limits.js";
 import { sanitizeSettings, mergeSettings } from "./settings.js";
 import "./upgrades.css";
@@ -638,7 +639,7 @@ class va {
       (this.cursor = 0),
       (this.count = 0),
       (this.lastTime = -1),
-      (this.history = new Float32Array(this.samples * 8)));
+      (this.history = new Float64Array(this.samples * 8)));
     const s = new kt();
     ((this.positions = new Float32Array(this.samples * 12)),
       (this.alpha = new Float32Array(this.samples * 4)),
@@ -1631,7 +1632,7 @@ class Ma {
       (this.detailMesh = ya(this.mapId, this.worldDistance)),
       setDetailCount(
         this.detailMesh,
-        (Be[this.settings.quality] || Be.low).detailCount,
+        Math.round((Be[this.settings.quality] || Be.low).detailCount * (this.perf?.detail ?? 1)),
       ),
       this.scene.add(this.detailMesh),
       e.forEach((r) => r.dispose()));
@@ -1735,7 +1736,6 @@ class Ma {
   applySettings(e) {
     const timeChanged =
       this.settings?.timeOfDay !== normalizeTimeOfDay(e.timeOfDay);
-    this.upgrades?.configure(e);
     const s =
       this.settings?.quality !== e.quality ||
       this.settings?.adaptiveResolution !== e.adaptiveResolution;
@@ -1745,6 +1745,9 @@ class Ma {
         (this.perfLevel = 0),
         (this.perf = ADAPTIVE_LEVELS[0]),
         (this.resolutionScale = 1)));
+    // v3.11.6: configure after the perf reset, or a tier/Auto change
+    // made while degraded keeps stale reflection/shadow/city sizing.
+    this.upgrades?.configure(e);
     const t = this.jet.userData.metal,
       n = isHighEndQuality(e.quality) ? Zt().panelNormal : null;
     (t.normalMap !== n && ((t.normalMap = n), (t.needsUpdate = !0)),
@@ -2608,7 +2611,7 @@ class Oa {
           (this.afterburner = s.createBufferSource()),
           (this.afterburner.buffer = Ra(s)),
           (this.afterburner.loop = !0),
-          (this.afterburner.loopStart = 0.04),
+          (this.afterburner.loopStart = Math.min(2048, Math.floor(s.sampleRate * 0.04)) / s.sampleRate),
           (this.afterburnerGain = s.createGain()),
           (this.afterburnerGain.gain.value = 0),
           (this.afterburnerFilter = s.createBiquadFilter()),
@@ -2996,6 +2999,7 @@ class Oa {
       !e ||
       this.context.state !== "running" ||
       this.settings.muted ||
+      this.settings.volume === 0 ||
       this.settings.sfxVolume === 0 ||
       this.voices.size >= 24
     )
@@ -3510,19 +3514,24 @@ class Ha {
     if (this.user?.id === e.id) return;
     const s = ++this.epoch;
     ((this.user = e), (this.conflict = null), this.emit("loading"));
-    const t = this.meta(e),
-      local = this.store.readResult(e.id),
-      n = local.profile;
-    this.revision = t.revision || 0;
-    const { data: o, error: r } = await this.client
-      .from("player_saves")
-      .select("progress,revision")
-      .eq("player_id", e.id)
-      .maybeSingle();
+    // v3.11.6: local/meta are re-read after the fetch (see
+    // account-load.js), so another tab's progress during the network
+    // round trip is never overwritten by a pre-fetch copy.
+    const plan = await fetchThenPlanAccountLoad(
+      () =>
+        this.client
+          .from("player_saves")
+          .select("progress,revision")
+          .eq("player_id", e.id)
+          .maybeSingle(),
+      () => ({ meta: this.meta(e), local: this.store.readResult(e.id) }),
+    );
     if (s === this.epoch) {
+      const { meta: t, local, cloud: o } = plan;
+      this.revision = plan.revision;
       this.suppress = !0;
       try {
-        if (r) {
+        if (plan.kind === "offline") {
           (this.store.switchOwner(e.id, local),
             this.saveMeta(!0),
             this.emit(
@@ -3531,9 +3540,9 @@ class Ha {
             ));
           return;
         }
-        if (o && t.dirty && o.revision !== this.revision) {
+        if (plan.kind === "conflict") {
           ((this.conflict = {
-            local: n,
+            local: local.profile,
             cloud: Q(o.progress),
             cloudRevision: o.revision,
           }),
@@ -3541,14 +3550,11 @@ class Ha {
             this.emit("conflict"));
           return;
         }
-        this.revision = o?.revision || 0;
-        if (o && !t.dirty) {
-          // A clean cloud copy may replace a corrupt device copy only
-          // after the corrupt bytes have been preserved for recovery.
+        if (plan.kind === "cloud") {
           if (local.readFailed) this.store.preserveCorrupt(e.id, local.corruptRaw);
           this.store.switchOwner(e.id, Q(o.progress));
         } else this.store.switchOwner(e.id, local);
-        const a = !o || !!t.dirty || this.store.dirty;
+        const a = plan.kind !== "cloud" && (!o || !!t.dirty || this.store.dirty);
         (this.saveMeta(a), this.emit(a ? "pending" : "synced"));
       } catch (a) {
         (this.store.switchOwner(e.id, local), this.emit("error", a.message));
@@ -3570,7 +3576,12 @@ class Ha {
       this.emit(this.client ? "guest" : "disabled"));
   }
   changed() {
-    if (!(!this.user || this.suppress)) {
+    // During account loading the store still holds the guest/previous
+    // owner; never mark or upload that profile under the new account.
+    if (!this.user || this.suppress || this.store.owner !== this.user.id) return;
+    {
+      const meta = this.meta();
+      if (Number.isFinite(meta.revision)) this.revision = meta.revision;
       if ((this.saveMeta(!0), this.conflict)) {
         ((this.conflict.local = Q(this.store.profile)), this.emit("conflict"));
         return;
@@ -3585,6 +3596,7 @@ class Ha {
   async flush() {
     if (
       !this.user ||
+      this.store.owner !== this.user.id ||
       !this.client ||
       this.conflict ||
       this.saving ||
@@ -3617,6 +3629,7 @@ class Ha {
             .single();
           if (s !== this.epoch) return;
           if (a.error) throw a.error;
+          this.store.refresh();
           ((this.conflict = {
             local: Q(this.store.profile),
             cloud: Q(a.data.progress),
@@ -4653,7 +4666,7 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.5</span></div></section>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.6</span></div></section>
   <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
@@ -4855,7 +4868,15 @@ function Se(i) {
       `<div class="space-brief"><span class="eyebrow">STAR WARS · SPACE COMBAT</span><h3>Beyond the atmosphere.</h3><p>X-wings and TIE fighters in a separate orbital operation.</p><div class="space-missions">${SPACE_MISSIONS.map((m) => `<button data-space-mission="${m.id}" class="secondary-button ${x.id === m.id ? "selected" : ""}" aria-pressed="${x.id === m.id}">${m.name}</button>`).join("")}</div></div>`;
     document
       .querySelectorAll("[data-space-mission]")
-      .forEach((b) => (b.onclick = () => Se(b.dataset.spaceMission)));
+      .forEach(
+        (b) =>
+          (b.onclick = () => {
+            Se(b.dataset.spaceMission);
+            document
+              .querySelector(`[data-space-mission="${b.dataset.spaceMission}"]`)
+              ?.focus();
+          }),
+      );
   }
   if (Te === "city") {
     const best = P.profile.cityBest;
@@ -4939,12 +4960,21 @@ async function es() {
   }
   $t = js();
   Qt = !1;
-  if (x.mode === "ranked" && P.beginRanked($t) === null) {
+  const launchMission = x, launchOwner = P.owner, launchId = $t;
+  // Guard re-entry before the ranked lock await; q.init() here keeps
+  // as much user activation as possible for fullscreen/audio.
+  ((Nt = !0), (We = !0), q.init());
+  if (launchMission.mode === "ranked" && (await P.beginRanked($t)) === null) {
+    ((We = !1), (Nt = !1));
     ne(P.activeRankedLease() ? "A ranked sortie is already active in another tab." : "Ranked needs working browser storage — your save could not be written.");
     return;
   }
-  ((Nt = !0), (We = !0), q.init());
-  const launchMission = x, launchOwner = P.owner, launchId = $t;
+  if (R.contextLost || x !== launchMission || P.owner !== launchOwner) {
+    ((We = !1), (Nt = !1));
+    if (launchMission.mode === "ranked") P.cancelRanked(launchId);
+    ne("Launch cancelled — select the mission again.");
+    return;
+  }
   const i = await ti();
   // v3.11.5: state may change across the fullscreen await.
   if (R.contextLost || x !== launchMission || P.owner !== launchOwner) {
@@ -5636,6 +5666,8 @@ function sn() {
       y: Math.max(48, Math.min((R.viewHeight || 600) - 48, s.y)),
     });
   } else if (f.scan && f.stageScans < (f.stage?.scans || 0)) {
+    const label = X.scanLabel || (X.scanLabel = i.querySelector("span"));
+    if (label && label.textContent !== "RECON CORRIDOR") label.textContent = "RECON CORRIDOR";
     const s = R.project(f.scan.x, f.scan.y, f.scan.z);
     (i.classList.toggle("hidden", !s.visible), mt(i, s));
   } else i.classList.add("hidden");
@@ -6070,7 +6102,7 @@ try {
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.11.5",
+      version: "3.11.6",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,

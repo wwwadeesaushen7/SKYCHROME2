@@ -1,5 +1,36 @@
 # Changelog
 
+## 3.11.6 — Round 7 (cloud/ranked atomicity + verified audit fixes)
+
+- Cloud account load (latent, account config still empty): local/meta
+  are re-read after the fetch via a testable planner, a device copy
+  synced past the server snapshot wins, guest/previous-owner profiles
+  can never be marked or uploaded under a loading account, and
+  `changed()` no longer rewinds the shared revision.
+- Ranked acquisition is serialized across tabs with a short Web Locks
+  exclusive section (lease/heartbeat still own the sortie; no-lock
+  browsers keep previous behaviour). Launch guards re-entry before
+  the lock await and revalidates after it. `cancelRanked()` cannot
+  erase a newer tab's marker.
+- Auto quality: perf reset now happens before `configure()`, so a
+  tier/Auto-off change while degraded no longer keeps stale
+  reflection/shadow/city sizing; map switch keeps Auto detail scale.
+- Marked aces are gold on the visible 3D models. Recon marker label
+  is restored after City. Space cockpit spool/afterburner/controls
+  are live (display state only, trajectory unchanged). A City tower
+  entered only after the finish line is not a crash; city result
+  fields clear on every reset.
+- Water ripple detail normals un-inverted (same strengths). Cloud
+  endless distance reduced by its exact common period; contrail
+  history is float64. Planet cloud-shadow drift sign fixed.
+  Fuselage seam normals averaged; hangar keeps authored surface
+  cant. Afterburner loop start matches its crossfade at high sample
+  rates; sample voices respect master volume zero; Space mission
+  focus is restored after rerender.
+- Queued: cockpit display aspect (needs screenshot), mid-flight auth
+  switch deferral, water specular AA and all GPU/screenshot/play
+  items. No GPU/browser/play/ear verification.
+
 ## 3.11.5 — Round 6 (ocean precision + verified audit fixes)
 
 - Ocean endless distance: exact 1000-unit reduction (every ripple

@@ -93,5 +93,13 @@ export function updateSpaceFlight(state, dt, controls = {}) {
   f.stall = 0;
   f.aoa = 0;
   f.windX = f.windY = 0;
+  // Cockpit instrument state only; trajectory/speed unchanged.
+  const spoolTarget = state.boosting ? 1 : 0.68;
+  f.spool = blend(f.spool, spoolTarget, spoolTarget > f.spool ? 1.9 : 1.2);
+  f.afterburner = blend(f.afterburner, state.boosting && f.spool > 0.82 ? 1 : 0, state.boosting ? 2.6 : 6);
+  f.controls.pitch = blend(f.controls.pitch, sy, 7);
+  f.controls.roll = blend(f.controls.roll, clamp(sx + (controls.roll || 0), -1, 1), 7);
+  f.controls.yaw = blend(f.controls.yaw, clamp(-sx * 0.35 - p.rollRate * 0.08, -1, 1), 5);
+  f.controls.flap = 0;
   return state.speed * dt;
 }

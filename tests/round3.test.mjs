@@ -9,13 +9,13 @@ const storage = () => {
   return { m, getItem:(k)=>m.get(k)??null, setItem:(k,v)=>m.set(k,String(v)), removeItem:(k)=>m.delete(k) };
 };
 
-test("ranked lease blocks second tab and expires to recovery", () => {
+test("ranked lease blocks second tab and expires to recovery", async () => {
   const st=storage(), a=new profile.Ga(st);
-  assert.equal(a.beginRanked("sortie-1"),"sortie-1");
+  assert.equal(await a.beginRanked("sortie-1"),"sortie-1");
   const b=new profile.Ga(st); // must not recover active sortie as lost
   assert.equal(b.profile.activeRanked,"sortie-1");
   assert.equal(b.profile.stats.flights,0);
-  assert.equal(b.beginRanked("sortie-2"),null);
+  assert.equal(await b.beginRanked("sortie-2"),null);
   assert.ok(b.otherRankedLease());
   const lease=JSON.parse(st.m.get("skychrome-ranked-lease-v1:guest"));
   st.m.set("skychrome-ranked-lease-v1:guest",JSON.stringify({...lease,expires:Date.now()-1}));
@@ -26,9 +26,9 @@ test("ranked lease blocks second tab and expires to recovery", () => {
   a.stopLeaseTimers(); b.stopLeaseTimers();
 });
 
-test("ranked result clears only its lease", () => {
+test("ranked result clears only its lease", async () => {
   const st=storage(), a=new profile.Ga(st);
-  a.beginRanked("r1");
+  await a.beginRanked("r1");
   a.record({id:"r1",mode:"ranked",result:"complete",score:1000,time:60,kills:1,rings:1,mission:"Ranked"});
   assert.equal(a.profile.activeRanked,null);
   assert.equal(st.m.has("skychrome-ranked-lease-v1:guest"),false);

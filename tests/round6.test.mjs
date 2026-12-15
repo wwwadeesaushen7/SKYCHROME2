@@ -55,11 +55,11 @@ const mkStorage = () => { const m=new Map(); return {m,getItem:k=>m.get(k)??null
 
 test("ranked fails closed without durable storage; legacy history sanitized", async () => {
   const st=mkStorage(); st.m.set("skychrome-player-v1:guest","{corrupt");
-  assert.equal(new profile.Ga(st).beginRanked("r"), null);
+  assert.equal(await new profile.Ga(st).beginRanked("r"), null);
   const full=mkStorage(); full.setItem=()=>{throw new Error("quota")};
-  assert.equal(new profile.Ga(full).beginRanked("r"), null);
+  assert.equal(await new profile.Ga(full).beginRanked("r"), null);
   const ok=mkStorage(), a=new profile.Ga(ok);
-  assert.equal(a.beginRanked("r1"),"r1"); a.cancelRanked("r1");
+  assert.equal(await a.beginRanked("r1"),"r1"); a.cancelRanked("r1");
   assert.equal(a.profile.activeRanked,null); a.stopLeaseTimers();
   const legacy=mkStorage();
   legacy.m.set("skychrome-records", JSON.stringify([{mission:123,score:"x"},null,"junk"]));

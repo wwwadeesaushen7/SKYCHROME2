@@ -146,7 +146,7 @@ function loft(stations, material) {
   uv.push(2, last[0] * 0.15);
   const tailStart = (stations.length - 1) * ring;
   for (let j = 0; j < segments; j++) {
-    const next = (j + 1) % segments;
+    const next = j + 1;
     indices.push(noseCentre, next, j);
     indices.push(tailCentre, tailStart + j, tailStart + next);
   }
@@ -154,6 +154,18 @@ function loft(stations, material) {
   g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
   g.setIndex(indices);
   g.computeVertexNormals();
+  // Coincident seam columns hold one-sided normals; average them so
+  // the +X seam shades continuously.
+  {
+    const n = g.attributes.normal;
+    for (let i = 0; i < stations.length; i++) {
+      const a = i * ring, b = a + segments;
+      let x = n.getX(a) + n.getX(b), y = n.getY(a) + n.getY(b), z = n.getZ(a) + n.getZ(b);
+      const l = Math.hypot(x, y, z) || 1;
+      n.setXYZ(a, x / l, y / l, z / l);
+      n.setXYZ(b, x / l, y / l, z / l);
+    }
+  }
   // Cylindrical UVs (angle x station) so panel/pattern textures wrap the
   // fuselage continuously; the merge pass must not overwrite these with
   // planar projections, which sliced skins along the shoulders.

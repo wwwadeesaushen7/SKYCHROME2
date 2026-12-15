@@ -600,8 +600,9 @@ const RANKED_LEASE_MS = 90_000;
 const RANKED_HEARTBEAT_MS = 5_000;
 
 class Ga {
-  constructor(e = globalThis.localStorage) {
+  constructor(e = globalThis.localStorage, locks = globalThis.navigator?.locks) {
     this.storage = e;
+    this.locks = locks;
     this.owner = "guest";
     this.dirty = !1;
     this.onchange = () => {};
@@ -855,7 +856,7 @@ class Ga {
     this.recoverRanked();
     this.onchange();
   }
-  beginRanked(e = js()) {
+  beginRankedNow(e = js()) {
     this.refresh();
     // v3.11.5: ranked fails closed — no durable lease/marker, no
     // sortie (corrupt or full storage previously launched anyway).
@@ -870,9 +871,33 @@ class Ga {
     }
     return e;
   }
+  // v3.11.6: serialize only the short check-then-set acquisition
+  // across tabs with Web Locks; the localStorage lease/heartbeat
+  // still owns the sortie. No lock (insecure context/old browser)
+  // falls back to exactly the previous behaviour.
+  async beginRanked(e = js()) {
+    const owner = this.owner;
+    if (!this.locks?.request) return this.beginRankedNow(e);
+    let entered = false;
+    try {
+      return await this.locks.request(
+        `skychrome-ranked-acquire-v1:${owner}`,
+        { mode: "exclusive" },
+        () => {
+          entered = true;
+          return this.owner === owner ? this.beginRankedNow(e) : null;
+        },
+      );
+    } catch (err) {
+      if (entered) throw err; // never rerun a partly-executed acquisition
+      return this.owner === owner ? this.beginRankedNow(e) : null;
+    }
+  }
   cancelRanked(e) {
+    // Refresh first: a frozen tab must not erase a newer tab's marker.
+    this.refresh();
     if (this.profile.activeRanked === e)
-      this.update((p) => ({ ...p, activeRanked: null }));
+      this.update((p) => (p.activeRanked === e ? { ...p, activeRanked: null } : p));
     this.clearLease(e);
   }
   record(e) {

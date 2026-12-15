@@ -898,6 +898,8 @@ class ea {
       this.stages && (this.resetRoute(), this.resetSpecial()));
     // v3.6.0 Neon Canyon city checkpoint run state.
     this.city = e.mode === "city";
+    this.cityEffectiveTime = null;
+    this.cityMedal = null;
     if (this.city) {
       this.contract = null;
       this.checkpointIndex = 0;
@@ -991,12 +993,17 @@ class ea {
   updateCity(e, travelled, previous, previousDistance) {
     const t = this.player;
     // Building collision over the swept segment for this tick.
-    const hit = cityBuildingHit(
+    const hit = citySegmentHit(
       this.buildings,
       { x: previous.x, y: previous.y, distance: previousDistance },
       { x: t.x, y: t.y, distance: this.distance },
     );
-    if (hit) {
+    // A tower entered only after crossing the finish line is not a crash.
+    const finishCrossing =
+      this.distance >= CITY_COURSE_LENGTH && travelled > 0
+        ? Math.max(0, Math.min(1, (CITY_COURSE_LENGTH - previousDistance) / travelled))
+        : null;
+    if (hit && (finishCrossing === null || hit.fraction < finishCrossing)) {
       this.crash("Building impact");
       return;
     }

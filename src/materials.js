@@ -757,7 +757,7 @@ export function upgradeWater(material) {
       vec4 d2=texture2D(ripple,p*.31+vec2(-time*.045,-time*.03));
       vec4 e2=texture2D(ripple,p*.63+vec2(time*.07,-time*.052));
       vec4 f2=texture2D(ripple,p*1.35+vec2(-time*.11,time*.09));
-      vec2 slope=vSlope+(a.rg+b.gr-1.)*(.17*nearDetail+.02)+(c2.rg-.5)*.13*nearDetail+(d2.gr-.5)*.07*nearDetail+(e2.rg-.5)*.04*nearDetail+(f2.rg-.5)*.022*nearDetail;
+      vec2 slope=vSlope+(1.-a.rg-b.gr)*(.17*nearDetail+.02)+(.5-c2.rg)*.13*nearDetail+(.5-d2.gr)*.07*nearDetail+(.5-e2.rg)*.04*nearDetail+(.5-f2.rg)*.022*nearDetail; // ripple stores negative gradient
       vec3 normal=normalize(vec3(-slope.x,1.,-slope.y));vec3 view=normalize(eye-vWorld);
       float fresnel=.02+.98*pow(max(0.,1.-max(dot(normal,view),0.)),5.);
       // Reflection factor: physical fresnel, lifted slightly so sky,

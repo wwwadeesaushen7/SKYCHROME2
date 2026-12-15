@@ -441,7 +441,7 @@ export class UpgradeRenderer {
       if (child !== r.hangar.gear) r.hangar.jet.remove(child);
     for (const child of jet.children) {
       const clone = child.clone();
-      clone.rotation.set(0, 0, 0); // hangar shows neutral surfaces
+      // Fresh vehicle is already neutral; keep authored surface cant.
       if (["flame", "innerFlame", "vapour"].includes(clone.name))
         clone.visible = false;
       r.hangar.jet.add(clone);
@@ -478,6 +478,11 @@ export class UpgradeRenderer {
         this.textures,
       );
       enemy.visible = false;
+      enemy.userData.basePaint = {
+        metal: enemy.userData.metal.color.getHex(),
+        accent: enemy.userData.accent.color.getHex(),
+      };
+      enemy.userData.paintedAce = false;
       // Cache moving surfaces for per-frame animation in update(); the
       // enemy cycle walks AIRCRAFT, so the F-31 Vandal appears naturally.
       enemy.userData.surfaces = {
@@ -801,6 +806,13 @@ export class UpgradeRenderer {
       const e = state.enemies[i];
       model.visible = !!e;
       if (!e) return;
+      // Marked aces are gold on the visible model, not only the
+      // hidden legacy instanced mesh.
+      if (model.userData.paintedAce !== !!e.ace) {
+        model.userData.paintedAce = !!e.ace;
+        model.userData.metal.color.setHex(e.ace ? 16765329 : model.userData.basePaint.metal);
+        model.userData.accent.color.setHex(e.ace ? 16765329 : model.userData.basePaint.accent);
+      }
       model.position.set(e.x, e.y, e.z);
       model.rotation.set(e.pitch || 0, e.yaw ?? Math.PI, e.bank || 0);
       this.animateEnemy(model, e, time);
@@ -820,7 +832,7 @@ export class UpgradeRenderer {
       this.planetClouds.rotation.y = time * 0.0055 + 0.04;
       this.planet.rotation.y = time * 0.004;
       this.planetCloudOffset.value =
-        (this.planetClouds.rotation.y - this.planet.rotation.y) / (Math.PI * 2);
+        (this.planet.rotation.y - this.planetClouds.rotation.y) / (Math.PI * 2);
       for (let i = 0; i < 140; i++) {
         this.dummy.position.set(
           (i % 2 ? -1 : 1) * (680 + hash(i, 4) * 1000),

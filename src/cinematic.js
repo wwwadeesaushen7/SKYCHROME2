@@ -254,7 +254,8 @@ export class CinematicRenderer {
     u.cameraWorld.value.copy(camera.matrixWorld);
     u.eye.value.copy(camera.position);
     u.time.value = time;
-    u.distance.value = distance;
+    // Common period of .0007/.28/.0028 cloud frequencies; CPU double.
+    u.distance.value = ((distance % (250000 / 7)) + 250000 / 7) % (250000 / 7);
     u.nearPlane.value = camera.near;
     u.farPlane.value = camera.far;
     u.skyOnly.value = inverse ? 1 : 0;

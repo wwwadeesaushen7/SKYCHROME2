@@ -20,7 +20,7 @@ const composite =
   `
 uniform sampler2D bloom,bloomWide,depthMap,clouds;uniform float nearPlane,farPlane,exposure,bloomStrength,bloomWideStrength,cloudEnabled,aoStrength,aoSamples,detail;
 float viewDepth(vec2 uv){float z=texture2D(depthMap,uv).r;return nearPlane*farPlane/(farPlane-z*(farPlane-nearPlane));}
-vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+vec3 aces(vec3 x){x=max(x,vec3(0.));return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 void main(){
  // Subtle radial chromatic edge, gated by detail (0 on low quality).
  float caEdge=dot(vUv-.5,vUv-.5);

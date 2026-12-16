@@ -746,6 +746,14 @@ class Ga {
     const t = this.readLease();
     return t && e && t.id === e && t.expires > s ? t : null;
   }
+  unexpiredLease() {
+    const e = this.readLease();
+    return e && e.expires > Date.now() ? e : null;
+  }
+  guardWholeProfileReplacement() {
+    if (this.unexpiredLease())
+      throw new Error("A ranked sortie is active in another tab. Finish it before replacing this save.");
+  }
   activeRankedLease() {
     this.refresh();
     return this.rankedLease();
@@ -860,9 +868,9 @@ class Ga {
     this.refresh();
     // v3.11.5: ranked fails closed — no durable lease/marker, no
     // sortie (corrupt or full storage previously launched anyway).
-    if (this.readFailed || this.activeRankedLease()) return null;
+    if (this.readFailed || this.unexpiredLease()) return null;
     if (this.profile.activeRanked) this.recoverRanked();
-    if (this.activeRankedLease() || !this.writeLease(e)) return null;
+    if (this.unexpiredLease() || !this.writeLease(e)) return null;
     this.update((p) => ({ ...p, activeRanked: e }));
     if (this.persistFailed) {
       this.profile = { ...this.profile, activeRanked: null };
@@ -920,6 +928,7 @@ class Ga {
     );
   }
   import(e) {
+    this.guardWholeProfileReplacement();
     const s = JSON.parse(e);
     if (s.game !== "SKYCHROME")
       throw new Error("Choose a Skychrome player backup.");

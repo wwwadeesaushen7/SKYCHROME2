@@ -617,11 +617,15 @@ export class CityRenderer {
     for (let i = 0; i < 5200; i++) {
       const v = hash(i, 401);
       rc.fillStyle = `rgba(${90 + v * 80},${90 + hash(i, 402) * 80},255,0.5)`;
-      rc.beginPath();
-      rc.ellipse(hash(i, 403) * 256, hash(i, 404) * 256,
-        6 + hash(i, 405) * 22, 1.5 + hash(i, 406) * 3.5,
-        (hash(i, 407) - 0.5) * 0.5, 0, Math.PI * 2);
-      rc.fill();
+      const x = hash(i, 403) * 256, y = hash(i, 404) * 256;
+      for (const ox of x < 32 ? [0, 256] : x > 224 ? [0, -256] : [0])
+        for (const oy of y < 32 ? [0, 256] : y > 224 ? [0, -256] : [0]) {
+          rc.beginPath();
+          rc.ellipse(x + ox, y + oy,
+            6 + hash(i, 405) * 22, 1.5 + hash(i, 406) * 3.5,
+            (hash(i, 407) - 0.5) * 0.5, 0, Math.PI * 2);
+          rc.fill();
+        }
     }
     this.riverNormal = new T.CanvasTexture(riverCanvas);
     this.riverNormal.wrapS = this.riverNormal.wrapT = T.RepeatWrapping;
@@ -899,6 +903,16 @@ export class CityRenderer {
     const next = quality || "ultra";
     if (next === this.quality && this.course) return;
     this.quality = next;
+    // High/Ultra contact grounding: bridge shadows the river, cars
+    // cast/receive, rooftop props sit in building shadows.
+    const contact = next === "high" || next === "ultra";
+    for (const mesh of [this.river, this.roofProps, this.waterTowers, this.spires, this.treeCanopies, this.cars, this.carCabins, this.helipads])
+      if (mesh) mesh.receiveShadow = contact;
+    this.cars.castShadow = this.carCabins.castShadow = contact;
+    this.bridge?.traverse((o) => {
+      if (o.material?.isMeshStandardMaterial) o.receiveShadow = contact || o.geometry?.parameters?.width === 64;
+    });
+    if (this.riverNormal) this.riverNormal.anisotropy = contact ? 16 : 8;
     this.buildStatic();
   }
 

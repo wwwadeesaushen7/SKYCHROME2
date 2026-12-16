@@ -27,6 +27,8 @@ import {
 } from "./materials.js";
 
 const EMPTY_ISLANDS = Object.freeze([]);
+export const shadowNormalBias = (extent, size) =>
+  Math.max(0.08, Math.min(0.4, (extent * 2) / size));
 
 export class UpgradeRenderer {
   constructor(owner, textures, paintFor) {
@@ -382,10 +384,7 @@ export class UpgradeRenderer {
       shadowCam.right = shadowCam.top = extent;
       shadowCam.updateProjectionMatrix();
     }
-    this.shadowSun.shadow.normalBias = Math.max(
-      0.08,
-      Math.min(0.4, (extent * 2) / size),
-    );
+    this.shadowSun.shadow.normalBias = shadowNormalBias(extent, size);
     this.setVehicle(
       this.space
         ? settings.spacecraft || "xwing"
@@ -417,6 +416,8 @@ export class UpgradeRenderer {
       this.shadowSun.shadow.map?.dispose();
       this.shadowSun.shadow.map = null;
     }
+    if (isHighEndQuality(this.settings.quality))
+      this.shadowSun.shadow.normalBias = shadowNormalBias(520, size);
     this.reflection?.configure(
       this.settings.quality,
       this.owner.perf?.reflection ?? 1,
@@ -679,7 +680,7 @@ export class UpgradeRenderer {
         vertexShader:
           "varying vec3 n;varying vec3 v;varying vec3 wn;void main(){vec4 p=modelViewMatrix*vec4(position,1.);n=normalize(normalMatrix*normal);wn=mat3(modelMatrix)*normal;v=normalize(-p.xyz);gl_Position=projectionMatrix*p;}",
         fragmentShader:
-          "varying vec3 n;varying vec3 v;varying vec3 wn;uniform vec3 sun;void main(){float rim=pow(max(0.,1.-abs(dot(normalize(n),normalize(v)))),3.5);float daylight=smoothstep(-.4,.5,dot(normalize(wn),sun));gl_FragColor=vec4(mix(vec3(.07,.16,.4),vec3(.22,.56,1.),daylight),rim*(.15+daylight*.65));}",
+          "varying vec3 n;varying vec3 v;varying vec3 wn;uniform vec3 sun;vec3 displayColor(vec3 c){c=max(c,vec3(0.));c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);return sqrt(clamp(c,0.,1.));}void main(){float rim=pow(max(0.,1.-abs(dot(normalize(n),normalize(v)))),3.5);float daylight=smoothstep(-.4,.5,dot(normalize(wn),sun));gl_FragColor=vec4(displayColor(mix(vec3(.07,.16,.4),vec3(.22,.56,1.),daylight)),rim*(.15+daylight*.65));}",
       }),
     );
     atmosphere.position.copy(this.planet.position);
@@ -820,7 +821,7 @@ export class UpgradeRenderer {
     this.shadowSun.position
       .copy(r.sunLight.position)
       .multiplyScalar(900)
-      .add(this.shadowFocus.set(p.x, p.y, 0));
+      .add(this.shadowFocus.set(p.x, 0, 0));
     this.shadowSun.target.position.set(p.x, 0, 0);
     this.shadowSun.target.updateMatrixWorld();
     this.shadowSun.color.copy(r.sunLight.color);

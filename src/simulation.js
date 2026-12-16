@@ -1280,7 +1280,14 @@ class ea {
   checkGround(e, s) {
     if (this.mission.mode === "city") {
       this.clearance = this.player.y;
-      if (this.player.y <= 2.5) {
+      // Street contact only after the finish line is not a crash:
+      // test interpolated height at the line, like tower ordering.
+      const travelled = this.distance - s;
+      const streetY =
+        this.distance >= CITY_COURSE_LENGTH && s < CITY_COURSE_LENGTH && travelled > 0
+          ? e.y + (this.player.y - e.y) * ((CITY_COURSE_LENGTH - s) / travelled)
+          : this.player.y;
+      if (streetY <= 2.5) {
         this.crash("City street impact");
         return true;
       }

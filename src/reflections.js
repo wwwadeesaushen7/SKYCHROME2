@@ -11,6 +11,9 @@ import { fitDimensions } from "./texture-limits.js";
 // transform (reflection target is tone-mapped, then the water
 // shader applies displayColor again).
 
+export const reflectionSamples = (quality, scale = 1) =>
+  (quality === "high" || quality === "ultra") && scale >= 1 ? 4 : 0;
+
 export class WaterReflection {
   constructor(owner) {
     this.owner = owner;
@@ -108,6 +111,11 @@ export class WaterReflection {
       ),
       w = fitted.width,
       h = fitted.height;
+    const samples = reflectionSamples(quality, scale);
+    if (this.target.samples !== samples) {
+      this.target.samples = samples;
+      this.target.dispose();
+    }
     if (this.target.width !== w || this.target.height !== h) {
       this.target.setSize(w, h);
       this.output.setSize(w, h);

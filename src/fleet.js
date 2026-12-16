@@ -1,6 +1,43 @@
 import * as T from "./three.js";
 import { skinPatternTexture } from "./skin-patterns.js";
 
+// One planar projection per triangle (not per vertex), in root space.
+// Moving surfaces pass their neutral matrix so panel/ORM/normal scale
+// and phase match the static airframe at the hinge.
+export function assignAircraftPlanarUvs(g, matrix = null) {
+  const source = matrix ? g.clone().applyMatrix4(matrix) : g;
+  const p = source.attributes.position, n = source.attributes.normal;
+  const points = [], normals = [];
+  for (let j = 0; j < p.count; j++) {
+    const v = new T.Vector3(p.getX(j), p.getY(j), p.getZ(j));
+    const w = new T.Vector3(n.getX(j), n.getY(j), n.getZ(j));
+    points.push(v); normals.push(w);
+  }
+  const uv = new Array(p.count * 2);
+  const put = (j, axis) => {
+    const v = points[j];
+    [uv[j * 2], uv[j * 2 + 1]] =
+      axis === "y" ? [v.x * 0.2, v.z * 0.15] :
+      axis === "x" ? [v.z * 0.15, v.y * 0.25] : [v.x * 0.2, v.y * 0.25];
+  };
+  const axisFor = (w) =>
+    Math.abs(w.y) >= Math.abs(w.x) && Math.abs(w.y) >= Math.abs(w.z) ? "y" :
+    Math.abs(w.x) >= Math.abs(w.z) ? "x" : "z";
+  if (g.index) {
+    // Box control surfaces have per-face vertices.
+    for (let j = 0; j < p.count; j++) put(j, axisFor(normals[j]));
+  } else {
+    for (let j = 0; j < p.count; j += 3) {
+      const sum = normals[j].clone().add(normals[j + 1] || normals[j]).add(normals[j + 2] || normals[j]);
+      const axis = axisFor(sum);
+      for (let k = j; k < Math.min(j + 3, p.count); k++) put(k, axis);
+    }
+  }
+  g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  if (source !== g) source.dispose();
+  return g;
+}
+
 export const AIRCRAFT = Object.freeze([
   {
     id: "spectre",
@@ -1224,6 +1261,11 @@ export function createVehicle(id, paint, textures) {
       empty.name = name;
       root.add(empty);
     }
+  for (const mesh of root.children)
+    if (mesh.isMesh && ["aileron", "elevator", "rudder", "flap", "airbrake"].includes(mesh.name)) {
+      mesh.updateMatrix();
+      assignAircraftPlanarUvs(mesh.geometry, mesh.matrix);
+    }
   // Merge only static geometry by material. Keep moving parts separately addressable.
   const groups = new Map();
   for (const mesh of [...root.children]) {
@@ -1240,18 +1282,7 @@ export function createVehicle(id, paint, textures) {
       mesh.geometry.dispose();
       continue;
     }
-    const uv = [];
-    for (let j = 0; j < g.attributes.position.count; j++) {
-      const p = g.attributes.position,
-        n = g.attributes.normal;
-      const nx = Math.abs(n.getX(j)),
-        ny = Math.abs(n.getY(j)),
-        nz = Math.abs(n.getZ(j));
-      if (ny >= nx && ny >= nz) uv.push(p.getX(j) * 0.2, p.getZ(j) * 0.15);
-      else if (nx >= nz) uv.push(p.getZ(j) * 0.15, p.getY(j) * 0.25);
-      else uv.push(p.getX(j) * 0.2, p.getY(j) * 0.25);
-    }
-    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    assignAircraftPlanarUvs(g);
     if (!groups.has(mesh.material)) groups.set(mesh.material, []);
     groups.get(mesh.material).push(g);
     root.remove(mesh);

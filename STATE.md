@@ -2,19 +2,36 @@
 
 ## Exact checkpoint
 
-- **v3.11.6 Round 7**, local tested checkpoint made 2026-12-15 from v3.11.5
-  Round 6 (itself from the supplied **v3.10.1** Netlify ZIP). Supplied
-  originals were not modified. No optimisation downgrade was made.
+- **v3.11.7 Round 8**, local tested checkpoint made 2026-12-15 from
+  v3.11.6 Round 7 (itself from the supplied **v3.10.1** Netlify ZIP).
+  Supplied originals were not modified. No optimisation downgrade, fake
+  asset/upscale, palette/exposure/saturation guess or handling change
+  was made. Auto quality remains opt-in/off by default.
 - Changes: see `CHANGELOG.md`. Tests and limits: see `VALIDATION.md`.
-- **Not GPU/browser/play/ear verified** (headless Chrome WebGL policy block in
-  the build VM). Do not present visuals or audio timing as screenshot/ear
-  proven.
-- Fonts use the exact hashed filenames already in SKYCHROME2, with unchanged
-  content, so a text snapshot needs no new binary files.
+- **Safe blind-update limit reached. Automatic blind rounds should stop
+  after this checkpoint.** Remaining meaningful work needs GPU
+  screenshots/video, play, real devices/browsers, configured cloud
+  accounts or ears; more blind tuning could reasonably make the game
+  look or feel worse.
+- **Not GPU/browser/play/ear verified.** Do not present visuals, audio,
+  performance or cloud behaviour as screenshot/ear/device proven.
+- Fonts use the exact hashed filenames already in SKYCHROME2, with
+  unchanged content, so a text snapshot needs no new binary files.
+
+## Directory main should upload
+
+Upload the **contents of `~/workspace/games/skychrome/source/`** to
+`wwwadeesaushen7/SKYCHROME2`, respecting `.gitignore` — i.e. exclude
+`node_modules/` and `dist/`. Keep `wwwadeesaushen7/SKYCHROME` as backup.
+Round 8 work stayed local: no GitHub use, upload, publishing, schedule
+or contact. The tree contains no scratch, caches, nested backup ZIPs or
+secrets; the supplied account config has empty values. Baselines and ZIP
+deliverables live outside this source tree.
 
 ## Build / serve / test
 
 ```sh
+cd ~/workspace/games/skychrome/source
 npm install
 npm test
 npm run build
@@ -22,49 +39,80 @@ node scripts/http-smoke.mjs dist
 npm run serve   # http://127.0.0.1:4173/
 ```
 
-`dist/` is Netlify-ready static output. esbuild is pinned; Three.js r180 is
-the exact supplied vendored chunk.
+`dist/` is Netlify-ready static output. esbuild is pinned; Three.js r180
+is the exact supplied vendored chunk.
 
-## Remaining defects / risks and next-round queue
+## Colour and realism done safely now
 
-1. First: real GPU/browser pass on Low/Balanced/High/Ultra — console and
-   shader errors, screenshots (hangar, islands including caldera bowls, city,
-   Space, cockpit, night), frame times, context-loss and resize/mobile
-   checks; tune bloom/cloud/reflection strengths only from that evidence.
-   Also manually check audio sliders/import/reset and multi-tab saves.
-2. Real-browser multi-tab/cloud check of the ranked lease (background
-   throttling, duplicate tabs, crash recovery), signed-in conflict flow and
-   cross-tab custom music. Code-level lease, pure reads, cloud refresh and
-   per-slot audio queue landed in Round 3.
-3. Flight load factor mixes acceleration units; fixing changes handling, so
-   only with a checked flight comparison. Enemy vertical bounds and city
-   centre-based routing helpers need play testing.
-4. Layout items needing screenshots: compact HUD coordinate system, time-of-
-   day selector on short landscape screens, fuselage pattern markings versus
-   loft UVs, explicit focus after modal rerender.
-5. Hybrid laptops: split touch capability from active input, show both key
-   remapping and touch settings, and apply mobile layout only while touch is
-   active. Needs device/screenshot validation; do not naively widen
-   `pointer:coarse`.
-6. Full renderer disposal/recreation
-   (currently unreachable; calling dispose alone would be fake support);
-   airframe/skin still synthesise 4096 CPU arrays (direct sub-4096 synthesis
-   proven not output-equivalent; streaming only if device memory evidence
-   requires it). No SPA rewrite: the game has no client router.
-7. High/Ultra water specular AA from normal variance is designed but
-   needs GPU evidence. Fog now uses authored density instead of
-   stomped 0.00075 — check on GPU first. Cockpit display aspect is
-   stretched ~44% (fix needs a screenshot for dimensions/position).
-   Mid-flight auth owner switch should be deferred until deck
-   (latent; account config empty).
-8. Then, if GPU evidence is clean: cockpit/effects detail, sky/horizon and
-   city material refinement, always High/Ultra-first with Low/Balanced intact.
+- Pipeline audit found Three r180 colour management, texture colour
+  spaces, linear HalfFloat HDR targets, planar reflections and the main
+  exposure/ACES/grade/sRGB order structurally correct. No double
+  conversion was proven in the main sky/water/terrain/UI paths.
+- Fixed only proven errors: authored sun direction at every altitude,
+  negative ACES unsharp inversion, raw atmosphere/contrail display
+  conversion outside HDR, mostly black hangar fallback cubemap,
+  per-vertex/static and full-texture moving-surface aircraft UVs,
+  unmipped smoke, city river normal seam, stale Auto shadow normal bias.
+- High/Ultra first: 4x MSAA for full-scale planar water reflections,
+  City contact shadows for river/props/canopies/helipads/bridge and
+  cars, and 16x river anisotropy. Low/Balanced tier budgets were not
+  lowered; all-tier pixel changes are limited to the broken correctness
+  paths above. Added GPU cost is unmeasured.
+
+## Screenshot/GPU colour and realism pass still needed
+
+Capture native-resolution PNGs, same seed/position/time for before/after,
+High and Ultra plus Low/Balanced regression references. Record GPU,
+driver, browser, drawing-buffer size, DPR, shader errors and median/p95
+frame time, especially reflection MSAA on/off and Ultra City/water/clouds.
+
+1. Hangar, every aircraft, close 3/4 and canopy: decide per-material
+   environment intensity (currently a no-op with scene environment),
+   aircraft ORM scalar, glass/chrome, dark/light livery chips, fake vs
+   real contact shadow, floor specular and panel normals.
+2. Azure Day low over water toward/away from sun, and Morning low sun:
+   reflection MSAA/mips, water specular AA, surf, blob vs real shadow,
+   horizon fog/sky seam, shadow acne/peter-panning/swimming (10-second
+   lateral video), terrain normals and tree grounding.
+3. Glacier/Canyon/Caldera Day and saturated Morning: photo vs procedural
+   detail, snow/ice roughness, caldera waterline, distant peaks, fog and
+   sky colour. Do not sync cloud/city fog to scene fog without these.
+4. City street/rooftop Day and Night: bridge-on-river and car shadows,
+   facade roughness/metalness, window stretch, roof markings, helipad
+   z-fighting, haze, bloom and emissive double tint (white alone would
+   need a screenshot-chosen intensity).
+5. Cockpit FPV Day/Night with cloud ahead: separate cockpit/HUD pass vs
+   HDR tone mapping, HUD-under-cloud, display aspect (about 44% stretched),
+   canopy, dash environment light and AO halos.
+6. Clouds and effects: Morning silver lining, Night moonlit clouds,
+   terrain/jet edges, 10-second video for jitter/banding and bloom flicker;
+   bloom downsample and reflection mips change perceived strength.
+7. Space and Night: black lift, planet terminator/bump/cloud shadow,
+   atmosphere rim, station metals, stars/moon, city light, water glitter
+   and shadow density from the unshadowed fill/double ambient.
+8. Only from that evidence, tune one family at a time: environment
+   intensity, direct/ambient balance, City/aircraft PBR scalars, then
+   bloom/cloud/reflection filtering, palette/exposure/saturation/grade,
+   fog, PMREM HDR sun, depth near plane and cockpit dimensions.
+
+## Other remaining evidence-gated work
+
+- Real-browser multi-tab/cloud checks: Web Locks, ranked lease throttling
+  and crash recovery, auth switch/conflict with a configured account,
+  cross-tab music. True simultaneous localStorage read-modify-write and
+  failed-persist whole-profile merge were not invasively refactored blind.
+- Play/device/ear checks: flight G/handling, enemy bounds/routing,
+  hybrid touch, mobile layout, audio sliders/music/roars or effects,
+  context loss/resize, compact HUD/time selector/focus layout.
+- Full renderer recreation and 4096 texture streaming only if device
+  evidence requires them. No SPA rewrite: the game has no client router.
 
 ## Stop / resume
 
-User workflow: keep updating in safe rounds and fixing verified
-errors/glitches/bugs. On “stop”, finish only the last necessary safe step,
-test, save the checkpoint and update this file, then stop. On “start again”,
-resume from this checkpoint and queue. Quality first; never lower graphics,
-textures, shaders or controls for speed; Auto quality stays opt-in/off by
-default; preserve saves/settings/control mappings unless fixing a real bug.
+The user's safe-limit rule now governs: do the best proven work each
+round, tell them when the limit is reached, and stop rather than making
+the game look bad. Resume visual/handling work only from screenshots,
+video, play/device/browser/cloud or ear evidence, or a new explicit
+request. Quality first; never lower graphics, textures, shaders or
+controls for speed; preserve saves/settings/control mappings unless
+fixing a real bug.

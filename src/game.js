@@ -46,7 +46,7 @@ import {
   attachContextLossHandlers,
 } from "./gl-init.js";
 import { assetUrl } from "./asset-url.js";
-import { fetchThenPlanAccountLoad } from "./account-load.js";
+import { fetchThenPlanAccountLoad, createAuthSwitchGate, fetchJsonWithTimeout } from "./account-load.js";
 import { setMaxTextureSize } from "./texture-limits.js";
 import { sanitizeSettings, mergeSettings } from "./settings.js";
 import "./upgrades.css";
@@ -344,7 +344,7 @@ function Zt() {
         v.addColorStop(0.53, "#637c81"),
         v.addColorStop(1, "#26353e"),
         (p.fillStyle = v),
-        p.fillRect(0, 0, 64, 64),
+        p.fillRect(0, 0, 256, 256),
         d !== 3 &&
           ((p.fillStyle = "rgba(255,247,218,.45)"), p.fillRect(24, 40, 160, 12)),
         u
@@ -662,7 +662,7 @@ class va {
           vertexShader:
             "attribute float opacity;varying float alpha;void main(){alpha=opacity;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
           fragmentShader:
-            "varying float alpha;void main(){gl_FragColor=vec4(.86,.94,1.,alpha);}",
+            "varying float alpha;vec3 displayColor(vec3 c){c=max(c,vec3(0.));c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);return sqrt(clamp(c,0.,1.));}void main(){gl_FragColor=vec4(displayColor(vec3(.86,.94,1.)),alpha);}",
         }),
       )),
       (this.trails.frustumCulled = !1),
@@ -2565,6 +2565,7 @@ class Oa {
     this.onchange();
   }
   init() {
+    if (this.silenced) return;
     try {
       if (!this.context) {
         const e = window.AudioContext || window.webkitAudioContext;
@@ -3399,7 +3400,7 @@ const Na = "modulepreload",
     });
   };
 class Ha {
-  constructor(e, s = () => {}) {
+  constructor(e, s = () => {}, canApply = () => true) {
     ((this.store = e),
       (this.onstate = s),
       (this.client = null),
@@ -3411,6 +3412,20 @@ class Ha {
       (this.saving = !1),
       (this.timer = null),
       (this.epoch = 0));
+    this.authGate = createAuthSwitchGate(canApply, (target) =>
+      target ? this.useAccount(target) : this.useGuest(),
+    );
+  }
+  requestOwner(target) {
+    const had = this.authGate.hasPending();
+    const applied = this.authGate.request(target, this.user?.id || null);
+    if (this.authGate.hasPending() && !had) {
+      // Session already changed: freeze cloud I/O, keep local dirty.
+      clearTimeout(this.timer);
+      ++this.epoch;
+    } else if (!this.authGate.hasPending() && had && this.user && this.meta().dirty)
+      this.schedule();
+    return applied;
   }
   emit(e, s = "") {
     ((this.status = e), (this.message = s), this.onstate(this));
@@ -3435,7 +3450,7 @@ class Ha {
   async init() {
     try {
       const e = assetUrl("account-config.json"),
-        s = await (await fetch(e, { cache: "no-store" })).json();
+        s = await fetchJsonWithTimeout(e, { cache: "no-store" });
       if (!s.supabaseUrl || !s.supabasePublishableKey) {
         this.emit("disabled");
         return;
@@ -3462,10 +3477,8 @@ class Ha {
       })),
         this.client.auth.onAuthStateChange((r, a) => {
           r === "SIGNED_OUT"
-            ? queueMicrotask(() => this.useGuest())
-            : a?.user &&
-              a.user.id !== this.user?.id &&
-              queueMicrotask(() => this.useAccount(a.user));
+            ? queueMicrotask(() => this.requestOwner(null))
+            : a?.user && queueMicrotask(() => this.requestOwner(a.user));
         }));
       const { data: n, error: o } = await this.client.auth.getSession();
       if (o) throw o;
@@ -3586,7 +3599,7 @@ class Ha {
         ((this.conflict.local = Q(this.store.profile)), this.emit("conflict"));
         return;
       }
-      (this.emit("pending"), this.schedule());
+      (this.emit("pending"), this.authGate.hasPending() || this.schedule());
     }
   }
   schedule() {
@@ -3598,6 +3611,7 @@ class Ha {
       !this.user ||
       this.store.owner !== this.user.id ||
       !this.client ||
+      this.authGate.hasPending() ||
       this.conflict ||
       this.saving ||
       !this.meta().dirty
@@ -3680,6 +3694,7 @@ class Ha {
       throw new Error(
         "Resolve your cloud save before importing another profile.",
       );
+    this.store.guardWholeProfileReplacement();
     const guest = this.store.readResult("guest");
     if (guest.readFailed)
       throw new Error("Your guest save could not be read, so it was not imported.");
@@ -3689,7 +3704,7 @@ class Ha {
     await this.flush();
     const { error: e } = await this.client.auth.signOut({ scope: "local" });
     if (e) throw e;
-    this.useGuest();
+    this.requestOwner(null);
   }
   freshAccount() {
     return os();
@@ -4006,6 +4021,7 @@ class _a {
     try {
       this.settings = Ka(JSON.parse(localStorage.getItem(ks)));
     } catch {}
+    this.settingsBaseline = { ...this.settings };
     (document.documentElement.classList.add("touch-device"),
       (s.innerHTML = `<div class="joystick mobile-stick" id="joystick" role="group" aria-label="Flight stick: drag to steer"><div class="joystick-knob" id="joystick-knob"></div><span>STEER</span></div>
    <div class="mobile-stick aim-stick" id="aim-stick" role="group" aria-label="Aim stick: drag to aim"><div class="joystick-knob" id="aim-knob"></div><span id="aim-stick-label">AIM + FIRE</span></div>
@@ -4051,10 +4067,16 @@ class _a {
       (this.$("touch-lock").hidden = !this.settings.tracking),
       this.settings.tracking || (this.lockId = null));
   }
-  save() {
+  save(force = false) {
+    let stored = { ...this.settings };
+    try { stored = Ka(JSON.parse(localStorage.getItem(ks))); } catch {}
+    if (!force) this.settings = Ka(mergeSettings(this.settingsBaseline || stored, this.settings, stored));
+    let saved = false;
     try {
       localStorage.setItem(ks, JSON.stringify(this.settings));
+      saved = true;
     } catch {}
+    this.settingsBaseline = { ...(saved ? this.settings : stored) };
     this.applySettings();
   }
   setMode(e) {
@@ -4344,7 +4366,7 @@ class _a {
       }
       this.$("touch-reset") &&
         (this.$("touch-reset").onclick = () => {
-          ((this.settings = { ...xs }), this.save());
+          ((this.settings = { ...xs }), this.save(!0));
           for (const [e, s] of [
             ["sensitivity", "touch-sensitivity"],
             ["deadzone", "touch-deadzone"],
@@ -4564,7 +4586,7 @@ const Ms = {
     sfxVolume: 0.85,
     musicEnabled: !0,
     musicVolume: 0.4,
-    reduceMotion: !1,
+    reduceMotion: !!matchMedia?.("(prefers-reduced-motion: reduce)").matches,
     fpvRoll: !0,
     timeOfDay: "day",
     assist: !0,
@@ -4573,23 +4595,22 @@ const Ms = {
     spacecraft: "xwing",
     keys: { ...Vs },
   };
-let E = sanitizeSettings(qs("skychrome-settings", {}), Za);
-E.keys = qa(E.keys, E.controlsVersion);
-E.controlsVersion = 3;
-if (!AIRCRAFT.some((v) => v.id === E.aircraft)) E.aircraft = "spectre";
-if (!SPACECRAFT.some((v) => v.id === E.spacecraft)) E.spacecraft = "xwing";
-E.adaptiveResolution = E.adaptiveResolution === !0;
-E.fpvRoll = E.fpvRoll !== !1;
-E.timeOfDay = normalizeTimeOfDay(E.timeOfDay);
-{
-  // v3.8.0 one-time quality migration: settings saved before Ultra
-  // existed kept the old Balanced/Low default forever, so returning
-  // players never saw the sharper tiers (blurry sky report).
-  const migrated = migrateQuality(E, hardwareInfo);
-  E.quality = migrated.quality;
-  E.qualityVersion = migrated.qualityVersion;
-  E.adaptiveResolution = migrated.adaptiveResolution;
+function normalizeSettings(raw) {
+  const e = sanitizeSettings(raw, Za);
+  e.keys = qa(e.keys, e.controlsVersion);
+  e.controlsVersion = 3;
+  if (!AIRCRAFT.some((v) => v.id === e.aircraft)) e.aircraft = "spectre";
+  if (!SPACECRAFT.some((v) => v.id === e.spacecraft)) e.spacecraft = "xwing";
+  e.adaptiveResolution = e.adaptiveResolution === !0;
+  e.fpvRoll = e.fpvRoll !== !1;
+  e.timeOfDay = normalizeTimeOfDay(e.timeOfDay);
+  const migrated = migrateQuality(e, hardwareInfo);
+  e.quality = migrated.quality;
+  e.qualityVersion = migrated.qualityVersion;
+  e.adaptiveResolution = migrated.adaptiveResolution;
+  return e;
 }
+let E = normalizeSettings(qs("skychrome-settings", {}));
 const P = new Ga();
 let ot = P.profile.history,
   x = Ct[we(P.profile) - 1],
@@ -4598,16 +4619,18 @@ let ot = P.profile.history,
   q = new Oa();
 E.finish = P.profile.equipped;
 let settingsBaseline = JSON.parse(JSON.stringify(E));
-function saveSettingsMerged() {
-  const stored = sanitizeSettings(qs("skychrome-settings", {}), Za);
-  Object.assign(E, mergeSettings(settingsBaseline, E, stored));
-  E.keys = qa(E.keys, E.controlsVersion);
-  E.controlsVersion = 3;
-  E.timeOfDay = normalizeTimeOfDay(E.timeOfDay);
-  // v3.11.5: a failed save must not advance the baseline, or the
-  // pending field looks unchanged and merge reverts it later.
+function saveSettingsMerged(forced = []) {
+  // Same pipeline as startup: re-reading raw stored data undid the
+  // quality migration, vehicle/control corrections and equipped paint.
+  const stored = normalizeSettings(qs("skychrome-settings", {}));
+  stored.finish = P.profile.equipped;
+  Object.assign(E, normalizeSettings(mergeSettings(settingsBaseline, E, stored, forced)));
+  E.finish = P.profile.equipped;
+  // On failure baseline becomes this stored snapshot, so pending
+  // local fields retry without absorbing another tab's fields.
   if (Ks("skychrome-settings", E))
     settingsBaseline = JSON.parse(JSON.stringify(E));
+  else settingsBaseline = JSON.parse(JSON.stringify(stored));
 }
 let Gt = null,
   Ie = Ye(qs("skychrome-map", "azure")).id,
@@ -4617,7 +4640,7 @@ let Gt = null,
   Nt = !1,
   Bt = !1,
   We = !1;
-const lt = new Ha(P, () => Ja()),
+const lt = new Ha(P, () => Ja(), () => C === "deck" && !Nt),
   ls = (i) =>
     String(i).replace(
       /[&<>"']/g,
@@ -4666,7 +4689,7 @@ g("#app").innerHTML = `
   <div class="header-actions"><span class="online"><i></i> ALL SYSTEMS ONLINE</span><span class="header-separator"></span><button class="icon-button" id="sound-button" aria-label="Mute audio">${A("sound")}</button><button class="icon-button" id="settings-button" aria-label="Open settings">${A("settings")}</button><button class="pilot-avatar" id="account-button" aria-label="Player account">P1<span></span></button></div>
 </header>
 <main class="page">
-  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.6</span></div></section>
+  <section class="page-intro"><div><div class="eyebrow">A LITTLE ALTITUDE. A LOT OF FREEDOM.</div><h1 id="page-title">Ready for takeoff<span>?</span></h1></div><div class="session-info"><span class="live-dot"></span><span>FLIGHT DECK <b>/</b> <strong id="mode-label">STANDBY</strong></span><span class="session-tag">v3.11.7</span></div></section>
   <div class="progress-strip"><button id="profile-button"><span class="live-dot"></span><strong id="pilot-name">Spectre</strong><span id="save-state">Saved on this device</span></button><button id="rank-button"><span id="pilot-rank">CADET</span><strong id="pilot-rp">0 RP</strong></button><button id="campaign-button"><span>CAMPAIGN</span><strong id="campaign-count">0 / 100</strong></button><button id="skins-button"><span>HANGAR</span><strong id="skin-count">3 / 24 skins</strong></button></div>
   <div class="flight-layout">
     <section class="flight-stage" id="flight-stage" aria-label="Flight simulator">
@@ -4748,10 +4771,10 @@ function ZAudio() {
   saveSettingsMerged();
   q.set(E);
 }
-function Z(persistSettings = true) {
+function Z(persistSettings = true, forced = []) {
   updateVehicleUI();
   (cs.update(x, P.profile),
-    persistSettings && saveSettingsMerged(),
+    persistSettings && saveSettingsMerged(forced),
     q.set(E),
     R?.applySettings(E),
     Qa(),
@@ -4809,6 +4832,7 @@ function Se(i) {
     f.reset(x, x.seed || 127),
     R?.reset(),
     R?.setPalette(x.palette, x.mapId),
+    R?.renderer.domElement.setAttribute("aria-label", x.mode === "space" ? "3D flight in an orbital sector" : x.mode === "city" ? "3D flight through Neon Canyon" : `3D flight over ${Ye(x.mapId).name}`),
     R?.upgrades.setOperation(x.mode === "space"),
     document.querySelectorAll("[data-mission]").forEach((o) => {
       (o.classList.toggle("selected", o.dataset.mission === i),
@@ -4950,6 +4974,11 @@ async function es() {
     ne("Graphics context lost — reload to fly again.");
     return;
   }
+  lt.authGate.tryApply();
+  if (lt.authGate.hasPending()) {
+    ne("Return to the flight deck to finish the account change.");
+    return;
+  }
   if (lt.status === "loading") {
     ne("Restoring your player save. Launch again in a moment.");
     return;
@@ -4972,6 +5001,7 @@ async function es() {
   if (R.contextLost || x !== launchMission || P.owner !== launchOwner) {
     ((We = !1), (Nt = !1));
     if (launchMission.mode === "ranked") P.cancelRanked(launchId);
+    lt.authGate.tryApply();
     ne("Launch cancelled — select the mission again.");
     return;
   }
@@ -4980,6 +5010,7 @@ async function es() {
   if (R.contextLost || x !== launchMission || P.owner !== launchOwner) {
     ((We = !1), (Nt = !1));
     if (launchMission.mode === "ranked") P.cancelRanked(launchId);
+    lt.authGate.tryApply();
     ne("Launch cancelled — select the mission again.");
     return;
   }
@@ -5089,6 +5120,7 @@ function ii() {
     G.clear(),
     Je(),
     Se(x.id));
+  lt.authGate.tryApply();
 }
 function hs() {
   (C === "playing" && fe(),
@@ -5254,7 +5286,7 @@ function It() {
         (i.onclick = () => {
           ((E.quality = i.dataset.quality),
             (E.qualityExplicit = !0),
-            Z(),
+            Z(!0, ["quality", "qualityExplicit"]),
             document.querySelectorAll("[data-quality]").forEach((e) => {
               (e.classList.toggle("selected", e === i),
                 e.setAttribute("aria-pressed", e === i));
@@ -5269,7 +5301,7 @@ function It() {
         (E.qualityExplicit = !0),
         (E.adaptiveResolution = !0),
         (E.adaptiveExplicit = !0),
-        Z(),
+        Z(!0, ["quality", "qualityExplicit", "adaptiveResolution", "adaptiveExplicit"]),
         It(),
         ne("FPS boost enabled: Low graphics with Auto quality."));
     }),
@@ -5299,7 +5331,7 @@ function It() {
       (i) =>
         (i.onclick = () => {
           E.timeOfDay = normalizeTimeOfDay(i.dataset.timeSetting);
-          Z();
+          Z(!0, ["timeOfDay"]);
           updateTimeUI();
           document.querySelectorAll("[data-time-setting]").forEach((e) => {
             e.classList.toggle("selected", e === i);
@@ -5376,14 +5408,18 @@ function Xe() {
           ((ye = i.dataset.bind),
             document
               .querySelectorAll("[data-bind]")
-              .forEach((e) => e.classList.remove("listening")),
+              .forEach((e) => {
+                e.classList.remove("listening");
+                e.textContent = te(E.keys[e.dataset.bind]);
+                e.setAttribute("aria-label", `Remap ${e.previousElementSibling?.textContent || e.dataset.bind}, currently ${te(E.keys[e.dataset.bind])}`);
+              }),
             i.classList.add("listening"),
             (i.textContent = "PRESS KEY…"),
             i.setAttribute("aria-label", "Press a key for this control"));
         }),
     ),
     (g("#reset-controls").onclick = () => {
-      ((E.keys = { ...Vs }), Z(), Xe());
+      ((E.keys = { ...Vs }), Z(!0, ["keys"]), Xe());
     }),
     (g("#controls-done").onclick = ke));
 }
@@ -5449,7 +5485,7 @@ function ct() {
         }
         if (Te === "space") E.spacecraft = button.dataset.vehicle;
         else E.aircraft = button.dataset.vehicle;
-        Z();
+        Z(!0, [Te === "space" ? "spacecraft" : "aircraft"]);
         ct();
       }),
   );
@@ -5797,7 +5833,7 @@ window.addEventListener("keydown", (i) => {
         : C === "paused" && (i.preventDefault(), si());
       return;
     }
-    if (!i.repeat && i.code === E.keys.camera && C !== "deck") {
+    if (!i.repeat && i.code === E.keys.camera && C === "playing") {
       i.preventDefault();
       li(!_e);
       return;
@@ -5948,7 +5984,7 @@ document.querySelectorAll("[data-time]").forEach(
   (o) =>
     (o.onclick = () => {
       E.timeOfDay = normalizeTimeOfDay(o.dataset.time);
-      Z();
+      Z(!0, ["timeOfDay"]);
       updateTimeUI();
       Se(x.id);
       ne(`Time of day: ${TIME_OF_DAY[E.timeOfDay].label}`);
@@ -5977,7 +6013,7 @@ P.onchange = () => {
     Z(false), // profile change must not re-save stale tab settings
     Zs(),
     lt.changed(),
-    C === "deck" && (x.level > we(P.profile) ? ei("campaign") : Se(x.id)));
+    C === "deck" && !Nt && (x.level > we(P.profile) ? ei("campaign") : Se(x.id)));
 };
 q.onchange = () => Us(q);
 for (const i of ["pointerdown", "keydown"])
@@ -6102,7 +6138,7 @@ try {
 Object.defineProperty(window, "__SKYCHROME__", {
   value: {
     getState: () => ({
-      version: "3.11.6",
+      version: "3.11.7",
       vehicle: R?.jet.userData.vehicleId,
       cameraView: _e ? "cockpit" : "chase",
       instruments: R?.upgrades.cockpit.telemetry || null,

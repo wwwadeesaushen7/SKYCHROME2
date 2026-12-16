@@ -23,3 +23,46 @@ export async function fetchThenPlanAccountLoad(fetchRow, readState) {
     return { ...base, kind: "cloud", revision: data.revision };
   return { ...base, kind: "local", revision: data?.revision || 0 };
 }
+
+// Auth owner changes are applied only on the deck and never during a
+// launch await. Latest target wins; null is guest, undefined is none.
+export function createAuthSwitchGate(canApply, apply) {
+  let pending;
+  const gate = {
+    request(target, appliedId) {
+      if ((target?.id || null) === (appliedId || null)) {
+        pending = undefined;
+        return false;
+      }
+      pending = target || null;
+      return gate.tryApply();
+    },
+    tryApply() {
+      if (pending === undefined || !canApply()) return false;
+      const target = pending;
+      pending = undefined;
+      apply(target);
+      return true;
+    },
+    hasPending: () => pending !== undefined,
+  };
+  return gate;
+}
+
+export async function fetchJsonWithTimeout(url, options = {}, ms = 5000, fetchFn = fetch) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      fetchFn(url, { ...options, signal: controller.signal }).then((r) => r.json()),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("Account service timed out. Your device save is available."));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

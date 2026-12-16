@@ -48,7 +48,9 @@ export class CombatEffects {
         );
       }
     this.texture = new T.DataTexture(data, size, size);
-    this.texture.minFilter = this.texture.magFilter = T.LinearFilter;
+    this.texture.minFilter = T.LinearMipmapLinearFilter;
+    this.texture.magFilter = T.LinearFilter;
+    this.texture.generateMipmaps = true;
     this.texture.needsUpdate = true;
     this.mesh = this.batch(
       512, // Ultra budget; was 256, silently dropping half the smoke

@@ -1,5 +1,52 @@
 # Changelog
 
+## 3.11.7 — Round 8 (safe blind-update limit check)
+
+- Ranked can launch from the deck again: profile-change reselection is
+  suppressed only while a launch is in progress, so successful lease
+  acquisition no longer replaces the mission object being validated.
+  Whole-profile import is refused during a live ranked lease, and any
+  unexpired lease blocks a second ranked sortie even if its marker was
+  erased by another route.
+- Latent account owner changes (account config is still empty) are
+  deferred until the deck and never applied during a launch await.
+  The latest target wins, guest is distinct from no pending change,
+  cloud I/O is frozen while the session and applied owner differ, and
+  local dirty state is kept. A hanging account-config request times
+  out instead of blocking launches forever.
+- Settings re-reads now use the same normalization pipeline as startup,
+  so quality migration, vehicle/control corrections and equipped paint
+  are not undone. Key bindings merge per action; explicit Reset Keys,
+  quality, time, vehicle and FPS Boost choices are forced; failed saves
+  retain pending local fields without absorbing another tab's fields.
+  Touch settings merge by field, with Reset Mobile Controls forced.
+- A City street contact only after the finish line is not a crash;
+  height is interpolated at the line. Context-loss audio silence cannot
+  be undone by a later key/pointer init. A camera key remapped to Enter
+  works only while playing, so pause/result buttons remain usable.
+  Fresh installs honour OS reduced-motion; stale remap labels and
+  Space/City canvas descriptions are corrected.
+- Colour/realism correctness only, with no palette, exposure, saturation
+  or strength guess: the principal sun keeps its authored direction at
+  every altitude; negative unsharp values no longer invert through
+  ACES; atmosphere/contrail shaders use the existing display transform
+  outside HDR (the cinematic patch leaves HDR values unchanged); the
+  hangar fallback cubemap fills all 256x256 pixels; aircraft planar UVs
+  use one projection per triangle and moving control surfaces/airbrakes
+  match static panel/ORM/normal scale and phase; smoke gets mipmaps;
+  the city river normal wraps without a tile seam.
+- High/Ultra first: full-scale planar water reflections get 4x MSAA
+  (Low has no reflection, Balanced and Auto-degraded reflection scales
+  stay at 0 samples); City river/props/canopies/helipads/bridge receive
+  contact shadows and cars cast/receive; river anisotropy is 16; Auto
+  shadow resizing recomputes the game's authored normal-bias formula.
+  No performance claim is made for the added reflection/city shadow work.
+- **Safe blind-update limit reached after this checkpoint.** Remaining
+  meaningful colour, realism, handling and layout work needs GPU
+  screenshots/video, play, real devices/browsers, configured cloud
+  accounts or ears. Automatic blind rounds should stop here. No
+  GPU/browser/play/ear verification.
+
 ## 3.11.6 — Round 7 (cloud/ranked atomicity + verified audit fixes)
 
 - Cloud account load (latent, account config still empty): local/meta

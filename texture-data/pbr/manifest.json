@@ -1,0 +1,294 @@
+{
+  "version": 1,
+  "generated_for": "SKYCHROME terrain (Round 9, v3.12.0)",
+  "provenance": "Albedos generated as realistic texture images for SKYCHROME, then made seamless by offset-crossfade (no mirroring), colour-normalised, and processed into PBR sets by scripts/make-pbr-textures.py. ORM packing: R=AO/cavity, G=roughness, B=height. Normal: OpenGL (+Y) tangent space.",
+  "seamless": {
+    "method": "separable offset-crossfade, plateau weights",
+    "edge_plateau": 0.025,
+    "edge_zero": 0.16
+  },
+  "materials": {
+    "grass": {
+      "target_mean_srgb": [
+        84,
+        114,
+        50
+      ],
+      "saturation": 1.12,
+      "contrast": 1.04,
+      "mean_srgb": [
+        84.0,
+        113.97,
+        50.34
+      ],
+      "mean_linear": [
+        0.112608,
+        0.204047,
+        0.048264
+      ],
+      "roughness_base": 0.92,
+      "roughness_mean": 0.925,
+      "ao_mean": 0.9073,
+      "normal_strength": 0.8,
+      "normal_derivation": 2.4,
+      "edge_before": {
+        "edge_mad": 0.096,
+        "adjacent_mad": 0.051,
+        "ratio": 1.892
+      },
+      "edge_after": {
+        "edge_mad": 0.075,
+        "adjacent_mad": 0.074,
+        "ratio": 1.019
+      },
+      "edge_after_jpeg": {
+        "edge_mad": 0.081,
+        "adjacent_mad": 0.077,
+        "ratio": 1.043
+      },
+      "raw_file": "media-generation-create-one-square-seamless-til-0-ad299232-82aa-4b77-863b-c19751cb0ce9.webp"
+    },
+    "rock": {
+      "target_mean_srgb": [
+        134,
+        122,
+        108
+      ],
+      "saturation": 1.05,
+      "contrast": 1.05,
+      "mean_srgb": [
+        133.97,
+        121.96,
+        107.93
+      ],
+      "mean_linear": [
+        0.2513,
+        0.206579,
+        0.161619
+      ],
+      "roughness_base": 0.88,
+      "roughness_mean": 0.8784,
+      "ao_mean": 0.9182,
+      "normal_strength": 1.0,
+      "normal_derivation": 3.2,
+      "edge_before": {
+        "edge_mad": 0.087,
+        "adjacent_mad": 0.062,
+        "ratio": 1.406
+      },
+      "edge_after": {
+        "edge_mad": 0.068,
+        "adjacent_mad": 0.065,
+        "ratio": 1.036
+      },
+      "edge_after_jpeg": {
+        "edge_mad": 0.071,
+        "adjacent_mad": 0.068,
+        "ratio": 1.046
+      },
+      "raw_file": "media-generation-create-one-square-seamless-til-0-d7296ce7-71de-498b-b87c-ab8c5bc30446.webp"
+    },
+    "sand": {
+      "target_mean_srgb": [
+        198,
+        170,
+        130
+      ],
+      "saturation": 1.06,
+      "contrast": 1.03,
+      "mean_srgb": [
+        197.96,
+        169.97,
+        129.89
+      ],
+      "mean_linear": [
+        0.571338,
+        0.408881,
+        0.229642
+      ],
+      "roughness_base": 0.96,
+      "roughness_mean": 0.9557,
+      "ao_mean": 0.959,
+      "normal_strength": 0.55,
+      "normal_derivation": 1.5,
+      "edge_before": {
+        "edge_mad": 0.099,
+        "adjacent_mad": 0.047,
+        "ratio": 2.082
+      },
+      "edge_after": {
+        "edge_mad": 0.045,
+        "adjacent_mad": 0.041,
+        "ratio": 1.101
+      },
+      "edge_after_jpeg": {
+        "edge_mad": 0.049,
+        "adjacent_mad": 0.042,
+        "ratio": 1.163
+      },
+      "raw_file": "media-generation-create-one-square-seamless-til-0-8077d848-2527-4d95-a0d7-3350b1c2492f.webp"
+    },
+    "ice": {
+      "target_mean_srgb": [
+        180,
+        204,
+        220
+      ],
+      "saturation": 1.05,
+      "contrast": 1.04,
+      "mean_srgb": [
+        180.14,
+        203.94,
+        219.9
+      ],
+      "mean_linear": [
+        0.462138,
+        0.606214,
+        0.717156
+      ],
+      "roughness_base": null,
+      "roughness_mean": 0.7491,
+      "ao_mean": 0.9503,
+      "normal_strength": 0.75,
+      "normal_derivation": 2.2,
+      "edge_before": {
+        "edge_mad": 0.039,
+        "adjacent_mad": 0.024,
+        "ratio": 1.641
+      },
+      "edge_after": {
+        "edge_mad": 0.024,
+        "adjacent_mad": 0.023,
+        "ratio": 1.045
+      },
+      "edge_after_jpeg": {
+        "edge_mad": 0.026,
+        "adjacent_mad": 0.023,
+        "ratio": 1.153
+      },
+      "raw_file": "media-generation-create-one-square-seamless-til-0-e2bcc53d-ed28-416e-bc4b-9582c0955fae.webp"
+    }
+  },
+  "files": [
+    {
+      "material": "grass",
+      "map": "albedo",
+      "file": "grass-albedo.jpg",
+      "data_file": "grass-albedo.jpg.b64",
+      "width": 2048,
+      "height": 2048,
+      "bytes": 2032673,
+      "sha256": "4dfc194f170e90058268c0db32970c3002018ba44c4c381e2d1e5ca8ba80950e"
+    },
+    {
+      "material": "grass",
+      "map": "normal",
+      "file": "grass-normal.jpg",
+      "data_file": "grass-normal.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 711274,
+      "sha256": "fbfbf4d34278bad4ec3aa8082a9e91ffda125894ccdbe7648f2a841e088e9036"
+    },
+    {
+      "material": "grass",
+      "map": "orm",
+      "file": "grass-orm.jpg",
+      "data_file": "grass-orm.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 794841,
+      "sha256": "378c901b6ce361a88ca8cef16a14df50cabf5e0678e5f27e9aebc22ad0e36fe7"
+    },
+    {
+      "material": "rock",
+      "map": "albedo",
+      "file": "rock-albedo.jpg",
+      "data_file": "rock-albedo.jpg.b64",
+      "width": 2048,
+      "height": 2048,
+      "bytes": 1814297,
+      "sha256": "ed56085a1fe4922765319f793a05f54a41d1e04aba09e408517dade83e319770"
+    },
+    {
+      "material": "rock",
+      "map": "normal",
+      "file": "rock-normal.jpg",
+      "data_file": "rock-normal.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 764102,
+      "sha256": "732c5941ec23f235e2fe53912661517b3867b60ba6972fbf76bbde0b7de6dc6e"
+    },
+    {
+      "material": "rock",
+      "map": "orm",
+      "file": "rock-orm.jpg",
+      "data_file": "rock-orm.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 776251,
+      "sha256": "6324b6aadb3067a1e0f372447271e592408a533c54c7f5416f7ed296d4435ca8"
+    },
+    {
+      "material": "sand",
+      "map": "albedo",
+      "file": "sand-albedo.jpg",
+      "data_file": "sand-albedo.jpg.b64",
+      "width": 2048,
+      "height": 2048,
+      "bytes": 1464123,
+      "sha256": "714c28db8658af07900c44a5f188628ee6828b6c82f081e4e532d6530ed9d340"
+    },
+    {
+      "material": "sand",
+      "map": "normal",
+      "file": "sand-normal.jpg",
+      "data_file": "sand-normal.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 501918,
+      "sha256": "0bf0e988acc1c99e27673d6d6f5b82a93c3a82d0f2e524645ca6b5b6443fc458"
+    },
+    {
+      "material": "sand",
+      "map": "orm",
+      "file": "sand-orm.jpg",
+      "data_file": "sand-orm.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 623462,
+      "sha256": "5ff47e1f16f79be7f291e762a501c7a7ecc0592706d6027015f8105ed28f48cb"
+    },
+    {
+      "material": "ice",
+      "map": "albedo",
+      "file": "ice-albedo.jpg",
+      "data_file": "ice-albedo.jpg.b64",
+      "width": 2048,
+      "height": 2048,
+      "bytes": 1036684,
+      "sha256": "5dbc7085b29d7b59810462a70a6808bfeb0eca2fa4d75aa3556fc09c245e8c54"
+    },
+    {
+      "material": "ice",
+      "map": "normal",
+      "file": "ice-normal.jpg",
+      "data_file": "ice-normal.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 525785,
+      "sha256": "32790118764c06fc65a4e2fb82e2adda91c522f0bd8be40f8decdb6bad553465"
+    },
+    {
+      "material": "ice",
+      "map": "orm",
+      "file": "ice-orm.jpg",
+      "data_file": "ice-orm.jpg.b64",
+      "width": 1024,
+      "height": 1024,
+      "bytes": 546422,
+      "sha256": "859f012718a75e26ee0c3aecb418584ecbbc15d5e31655a733ae2507ac5d4998"
+    }
+  ]
+}

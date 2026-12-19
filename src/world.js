@@ -347,7 +347,10 @@ export class UpgradeRenderer {
       this.waterSegments = segments;
     }
     r.sky.material.uniforms.detail.value = settings.quality === "low" ? 0 : 1;
-    terrainQuality.value = settings.quality === "ultra" ? 1 : settings.quality === "high" ? 0.75 : 0;
+    // Round 9 terrain tiers: Low 0 (stochastic albedo), Balanced 0.5
+    // (+ stochastic normal), High 0.75 (+ stochastic ORM), Ultra 1.
+    terrainQuality.value =
+      settings.quality === "ultra" ? 1 : settings.quality === "high" ? 0.75 : settings.quality === "balanced" ? 0.5 : 0;
     if (this.spaceBuilt) {
       this.planetClouds.visible = settings.quality !== "low";
       this.stars.count = preset.stars;
@@ -718,15 +721,18 @@ export class UpgradeRenderer {
       );
     }
     rockGeometry.computeVertexNormals();
-    const rockMaps = photographicTerrain("caldera", false);
+    // Borrow only the generated rock PBR set; ORM green is roughness
+    // (MeshStandardMaterial roughnessMap samples green). No aoMap:
+    // its UV-channel behaviour is not relied on here.
+    const rockSet = photographicTerrain("caldera", false).rock;
     this.rocks = new T.InstancedMesh(
       rockGeometry,
       new T.MeshStandardMaterial({
         color: 0x817b73,
-        map: rockMaps.rock,
-        normalMap: rockMaps.normal,
+        map: rockSet.albedo,
+        normalMap: rockSet.normal,
         normalScale: new T.Vector2(0.85, 0.85),
-        roughnessMap: rockMaps.rough,
+        roughnessMap: rockSet.orm,
         roughness: 0.94,
       }),
       140,

@@ -5,8 +5,11 @@ flight, procedural aircraft/cockpit/city, volumetric clouds, planar water
 reflections and Low/Balanced/High/Ultra quality tiers. Auto quality remains
 opt-in and off by default.
 
-Current checkpoint: **v3.11.7 (Round 8)**, built from the supplied v3.10.1
-Netlify release. See `STATE.md`, `CHANGELOG.md` and `VALIDATION.md`.
+Current checkpoint: **v3.12.0 (Round 9)**, built from the supplied v3.10.1
+Netlify release. Terrain uses generated realistic PBR textures
+(grass/rock/sand/ice albedo+normal+ORM) sampled with stochastic
+triangular-grid anti-tiling and triplanar rock projection, so the
+textures do not repeat as duplicated pictures. See `STATE.md`, `CHANGELOG.md` and `VALIDATION.md`.
 
 ## Build, test, serve
 
@@ -27,9 +30,12 @@ The build uses pinned esbuild and the exact supplied Three.js r180 bundle in
 
 - `src/` — editable game modules recovered from the v3.10.1 source maps,
   reconstructed Three.js shim, CSS and fonts.
-- `public/` — supplied audio, textures/HDRs, licenses, credits, docs,
+- `public/` — supplied audio, HDRs, licenses, credits, docs,
   favicon and the (empty-valued) account configuration.
-- `scripts/` — build, static checks, local server and HTTP smoke test.
+- `texture-data/pbr/` — generated PBR textures as base64 text +
+  manifest (decoded/validated into `dist/textures/pbr/` by the build).
+- `scripts/` — build, static checks, local server, HTTP smoke test and
+  `make-pbr-textures.py` (seamless PBR pipeline, PIL+numpy).
 - `tests/` — Node tests for saves, controls, contracts, city collision,
   quality tiers and shader patch anchors.
 

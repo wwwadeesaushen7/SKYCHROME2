@@ -55,7 +55,7 @@ test("caldera crater floors clear animated sea crests", () => {
 
 test("runtime assets resolve from module, not page route", () => {
   const base = "https://h/skychrome/assets/chunk-X.js";
-  assert.equal(assetUrl("textures/rock-color.png", base), "https://h/skychrome/textures/rock-color.png");
+  assert.equal(assetUrl("textures/pbr/rock-albedo.jpg", base), "https://h/skychrome/textures/pbr/rock-albedo.jpg");
   assert.equal(assetUrl("audio/lobby-theme.mp3", base), "https://h/skychrome/audio/lobby-theme.mp3");
   assert.equal(assetUrl("account-config.json", base), "https://h/skychrome/account-config.json");
   assert.equal(assetUrl("credits.html", base), "https://h/skychrome/credits.html");

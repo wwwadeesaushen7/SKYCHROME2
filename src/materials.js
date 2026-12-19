@@ -374,6 +374,19 @@ export function surfaceTextures(mapId = "azure") {
 }
 
 export const terrainQuality = { value: 0 };
+// Round 9 terrain: generated realistic PBR sets (grass/rock/sand/ice,
+// albedo+normal+ORM) sampled with stochastic triangular-grid texturing
+// (Heitz-Neyret style, as used in real games) so the texture does not
+// read as duplicated pictures: UV space is split into equilateral
+// triangles, each lattice vertex gets a hashed random rotation+offset,
+// three rotated samples are blended with sharpened barycentric weights
+// and variance-preserving contrast restoration around the known mean
+// colour. Rock/ice-cliff role is triplanar (each plane stochastic);
+// ground/sand roles are planar XZ. Splat blending is height-aware
+// (ORM B) plus macro noise, like real terrain shaders. Tiers:
+// Low stochastic albedo only, Balanced + stochastic normal, High/Ultra
+// + stochastic ORM; single-tap maps use the dominant vertex transform
+// so they stay aligned with the dominant albedo patch.
 export function terrainMaterial(previous, worldDistance, mapId) {
   const maps = surfaceTextures(mapId);
   const photo = photographicTerrain(mapId);
@@ -382,24 +395,50 @@ export function terrainMaterial(previous, worldDistance, mapId) {
     map: maps.ground,
     metalness: 0,
   });
-  mat.name = "Terrain · photographic PBR / triplanar / detail normal / wet shoreline";
-  // Keep the existing palette interface used by the four map selectors.
+  mat.name = "Terrain · generated PBR / stochastic anti-tiling / triplanar rock";
   mat.uniforms = { ...previous.uniforms, map: { value: maps.ground } };
+  const tint = {
+    azure: [0.95, 1.0, 0.92],
+    canyon: [1.18, 0.8, 0.55],
+    caldera: [0.55, 0.57, 0.53],
+    glacier: [1, 1, 1],
+  }[mapId] ?? [0.95, 1.0, 0.92];
+  const roleTint = {
+    azure: { ground: 0.92, rock: 1, sand: 1 },
+    canyon: { ground: 0.95, rock: 1, sand: 0.9 },
+    caldera: { ground: 0.85, rock: 1, sand: 0.5 },
+    glacier: { ground: 1, rock: 1, sand: 1 },
+  }[mapId] ?? { ground: 0.92, rock: 1, sand: 1 };
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
       worldDistance,
       rockMap: { value: maps.rock },
       groundMap: { value: maps.ground },
       shoreColor: { value: maps.shore },
-      photoRock: { value: photo.rock },
-      photoGround: { value: photo.ground },
-      photoNormal: { value: photo.normal },
-      photoRough: { value: photo.rough },
-      photoSand: { value: photo.sand },
+      groundAlbedo: { value: photo.ground.albedo },
+      groundNormal: { value: photo.ground.normal },
+      groundOrmTex: { value: photo.ground.orm },
+      rockAlbedo: { value: photo.rock.albedo },
+      rockNormal: { value: photo.rock.normal },
+      rockOrmTex: { value: photo.rock.orm },
+      sandAlbedo: { value: photo.sand.albedo },
+      sandNormal: { value: photo.sand.normal },
+      sandOrmTex: { value: photo.sand.orm },
+      groundMean: { value: new T.Color(...photo.ground.meanLinear) },
+      rockMean: { value: new T.Color(...photo.rock.meanLinear) },
+      sandMean: { value: new T.Color(...photo.sand.meanLinear) },
+      groundNormalStrength: { value: photo.ground.normalStrength },
+      rockNormalStrength: { value: photo.rock.normalStrength },
+      sandNormalStrength: { value: photo.sand.normalStrength },
+      // World-space texture scales: tile ~22 units ground, ~31 rock,
+      // ~17 sand. Large enough not to read as wallpaper from the air,
+      // small enough that 2048 detail survives low flight.
+      groundScale: { value: 0.045 },
+      rockScale: { value: 0.032 },
+      sandScale: { value: 0.06 },
       photoBlend: photographicBlend,
       detailNormal: { value: maps.detailNormal },
       terrainQuality,
-      // Slope/height/strata/vegetation variation (v3.4), per map.
       vegTint: {
         value: new T.Color(
           ...(mapId === "azure"
@@ -429,17 +468,10 @@ export function terrainMaterial(previous, worldDistance, mapId) {
       strataAmount: {
         value: { canyon: 0.3, caldera: 0.14, azure: 0.07, glacier: 0.05 }[mapId] ?? 0.08,
       },
-      surfaceTint: {
-        value: new T.Color(
-          ...(mapId === "canyon"
-            ? [1.25, 0.72, 0.42]
-            : mapId === "caldera"
-              ? [0.38, 0.4, 0.36]
-              : mapId === "azure"
-                ? [0.7, 0.78, 0.7]
-                : [1, 1, 1]),
-        ),
-      },
+      surfaceTint: { value: new T.Color(...tint) },
+      groundTintMul: { value: roleTint.ground },
+      rockTintMul: { value: roleTint.rock },
+      sandTintMul: { value: roleTint.sand },
     });
     shader.vertexShader =
       "uniform float worldDistance; attribute float islandZ; varying vec3 surfacePosition; varying vec3 surfaceNormal;\n" +
@@ -455,67 +487,238 @@ export function terrainMaterial(previous, worldDistance, mapId) {
     );
     shader.fragmentShader =
       `uniform sampler2D groundMap; uniform sampler2D rockMap; uniform vec3 shoreColor;
-      uniform sampler2D photoRock, photoGround, photoNormal, photoRough, photoSand, detailNormal;uniform float photoBlend;uniform vec3 surfaceTint;
-      uniform vec3 vegTint, highTint; uniform float vegAmount, highAmount, strataAmount, terrainQuality;
+      uniform sampler2D groundAlbedo, groundNormal, groundOrmTex;
+      uniform sampler2D rockAlbedo, rockNormal, rockOrmTex;
+      uniform sampler2D sandAlbedo, sandNormal, sandOrmTex;
+      uniform sampler2D detailNormal;
+      uniform vec3 groundMean, rockMean, sandMean, surfaceTint;
+      uniform float groundNormalStrength, rockNormalStrength, sandNormalStrength;
+      uniform float groundScale, rockScale, sandScale;
+      uniform float groundTintMul, rockTintMul, sandTintMul;
+      uniform float photoBlend, terrainQuality;
+      uniform vec3 vegTint, highTint; uniform float vegAmount, highAmount, strataAmount;
       varying vec3 surfacePosition; varying vec3 surfaceNormal;
       vec4 triplanar(sampler2D tex, vec3 p, vec3 w) {
         return texture2D(tex, p.yz) * w.x + texture2D(tex, p.xz) * w.y + texture2D(tex, p.xy) * w.z;
+      }
+      struct SkyPbr { vec3 albedo; vec3 orm; vec2 normalXY; };
+      uint skyMixHash(uint n) {
+        n = (n ^ (n >> 13u)) * 1274126177u;
+        return n ^ (n >> 16u);
+      }
+      vec2 skyHash22(ivec2 id, int seed) {
+        uint x = uint(id.x) + uint(seed) * 1013904223u;
+        uint y = uint(id.y) + uint(seed) * 1664525u;
+        uint a = skyMixHash(x * 374761393u + y * 668265263u);
+        uint b = skyMixHash(x * 2246822519u + y * 3266489917u + 2654435769u);
+        return vec2(float(a), float(b)) / 4294967295.0;
+      }
+      mat2 skyRot(float angle) {
+        float c = cos(angle), s = sin(angle);
+        return mat2(c, s, -s, c);
+      }
+      // Stochastic triangular-grid sampling of one PBR set. Identical
+      // hash/transforms/weights for albedo, normal and ORM; normal XY
+      // is rotated back by the inverse rotation. textureGrad with
+      // rotated derivatives keeps mip selection correct under rotation
+      // and makes the quality branches derivative-safe.
+      SkyPbr skyStochastic(sampler2D albedoTex, sampler2D normalTex,
+          sampler2D ormTex, vec2 uv, vec2 duvdx, vec2 duvdy,
+          vec3 mean, int seed, float quality) {
+        float b = uv.y * 1.15470054;
+        float a = uv.x - 0.5 * b;
+        vec2 cell = floor(vec2(a, b));
+        vec2 f = vec2(a, b) - cell;
+        bool upper = f.x + f.y >= 1.0;
+        ivec2 id0 = ivec2(cell) + (upper ? ivec2(1, 1) : ivec2(0, 0));
+        ivec2 id1 = ivec2(cell) + ivec2(1, 0);
+        ivec2 id2 = ivec2(cell) + ivec2(0, 1);
+        vec3 w = upper ? vec3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x)
+                       : vec3(1.0 - f.x - f.y, f.x, f.y);
+        w = pow(max(w, vec3(0.0)), vec3(3.0));
+        w /= max(w.x + w.y + w.z, 0.000001);
+        vec2 rnd0 = skyHash22(id0, seed);
+        vec2 rnd1 = skyHash22(id1, seed);
+        vec2 rnd2 = skyHash22(id2, seed);
+        mat2 r0 = skyRot(rnd0.x * 6.2831853);
+        mat2 r1 = skyRot(rnd1.x * 6.2831853);
+        mat2 r2 = skyRot(rnd2.x * 6.2831853);
+        vec2 c0 = vec2(float(id0.x) + 0.5 * float(id0.y), 0.8660254 * float(id0.y));
+        vec2 c1 = vec2(float(id1.x) + 0.5 * float(id1.y), 0.8660254 * float(id1.y));
+        vec2 c2 = vec2(float(id2.x) + 0.5 * float(id2.y), 0.8660254 * float(id2.y));
+        vec2 uv0 = r0 * (uv - c0) + vec2(rnd0.y, fract(rnd0.y * 7.13));
+        vec2 uv1 = r1 * (uv - c1) + vec2(rnd1.y, fract(rnd1.y * 7.13));
+        vec2 uv2 = r2 * (uv - c2) + vec2(rnd2.y, fract(rnd2.y * 7.13));
+        vec3 albedo =
+          textureGrad(albedoTex, uv0, r0 * duvdx, r0 * duvdy).rgb * w.x +
+          textureGrad(albedoTex, uv1, r1 * duvdx, r1 * duvdy).rgb * w.y +
+          textureGrad(albedoTex, uv2, r2 * duvdx, r2 * duvdy).rgb * w.z;
+        // Variance-preserving contrast restoration around the mean.
+        float restore = inversesqrt(max(dot(w, w), 0.000001));
+        // Clamp: restoration can push dark soil below zero / bright
+        // sand above one in blend zones, which would light wrong.
+        albedo = clamp(mean + (albedo - mean) * restore, vec3(0.0), vec3(1.25));
+        vec2 normalXY;
+        if (quality >= 0.5) {
+          normalXY =
+            transpose(r0) * (textureGrad(normalTex, uv0, r0 * duvdx, r0 * duvdy).xy * 2.0 - 1.0) * w.x +
+            transpose(r1) * (textureGrad(normalTex, uv1, r1 * duvdx, r1 * duvdy).xy * 2.0 - 1.0) * w.y +
+            transpose(r2) * (textureGrad(normalTex, uv2, r2 * duvdx, r2 * duvdy).xy * 2.0 - 1.0) * w.z;
+          normalXY *= min(restore, 1.6);
+          float m = length(normalXY);
+          if (m > 0.95) normalXY *= 0.95 / m;
+        } else if (w.x >= w.y && w.x >= w.z) {
+          normalXY = transpose(r0) * (textureGrad(normalTex, uv0, r0 * duvdx, r0 * duvdy).xy * 2.0 - 1.0);
+        } else if (w.y >= w.z) {
+          normalXY = transpose(r1) * (textureGrad(normalTex, uv1, r1 * duvdx, r1 * duvdy).xy * 2.0 - 1.0);
+        } else {
+          normalXY = transpose(r2) * (textureGrad(normalTex, uv2, r2 * duvdx, r2 * duvdy).xy * 2.0 - 1.0);
+        }
+        vec3 orm;
+        if (quality >= 0.75) {
+          orm =
+            textureGrad(ormTex, uv0, r0 * duvdx, r0 * duvdy).rgb * w.x +
+            textureGrad(ormTex, uv1, r1 * duvdx, r1 * duvdy).rgb * w.y +
+            textureGrad(ormTex, uv2, r2 * duvdx, r2 * duvdy).rgb * w.z;
+        } else if (w.x >= w.y && w.x >= w.z) {
+          orm = textureGrad(ormTex, uv0, r0 * duvdx, r0 * duvdy).rgb;
+        } else if (w.y >= w.z) {
+          orm = textureGrad(ormTex, uv1, r1 * duvdx, r1 * duvdy).rgb;
+        } else {
+          orm = textureGrad(ormTex, uv2, r2 * duvdx, r2 * duvdy).rgb;
+        }
+        return SkyPbr(albedo, orm, normalXY);
+      }
+      // Triplanar stochastic sampling for the cliff role; each plane
+      // gets its own seed so the three projections do not correlate.
+      SkyPbr skyTriplanarPbr(sampler2D albedoTex, sampler2D normalTex,
+          sampler2D ormTex, vec3 p, vec3 dpdx, vec3 dpdy, vec3 weights,
+          vec3 mean, int seed, float quality, out vec3 perturb) {
+        vec3 tw = weights;
+        if (tw.x < 0.02) tw.x = 0.0;
+        if (tw.y < 0.02) tw.y = 0.0;
+        if (tw.z < 0.02) tw.z = 0.0;
+        tw /= max(tw.x + tw.y + tw.z, 0.001);
+        vec3 albedo = vec3(0.0);
+        vec3 orm = vec3(0.0);
+        perturb = vec3(0.0);
+        if (tw.x > 0.0) {
+          SkyPbr s = skyStochastic(albedoTex, normalTex, ormTex, p.yz,
+            dpdx.yz, dpdy.yz, mean, seed, quality);
+          albedo += s.albedo * tw.x; orm += s.orm * tw.x;
+          perturb += vec3(0.0, s.normalXY.x, s.normalXY.y) * tw.x;
+        }
+        if (tw.y > 0.0) {
+          SkyPbr s = skyStochastic(albedoTex, normalTex, ormTex, p.xz,
+            dpdx.xz, dpdy.xz, mean, seed + 101, quality);
+          albedo += s.albedo * tw.y; orm += s.orm * tw.y;
+          perturb += vec3(s.normalXY.x, 0.0, s.normalXY.y) * tw.y;
+        }
+        if (tw.z > 0.0) {
+          SkyPbr s = skyStochastic(albedoTex, normalTex, ormTex, p.xy,
+            dpdx.xy, dpdy.xy, mean, seed + 202, quality);
+          albedo += s.albedo * tw.z; orm += s.orm * tw.z;
+          perturb += vec3(s.normalXY.x, s.normalXY.y, 0.0) * tw.z;
+        }
+        return SkyPbr(albedo, orm, vec2(0.0));
       }\n` + shader.fragmentShader;
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <map_fragment>",
       `
       vec3 weights = pow(abs(normalize(surfaceNormal)), vec3(4.));
       weights /= max(dot(weights, vec3(1.)), .001);
-      vec4 rock = triplanar(rockMap, surfacePosition * .038, weights);
-      vec4 ground = texture2D(groundMap, surfacePosition.xz * .07);
-      vec3 photoStone=triplanar(photoRock,surfacePosition*.038,weights).rgb;
-      photoStone=mix(photoStone,triplanar(photoRock,surfacePosition*.013+vec3(.31,.73,.19),weights).rgb,.38);
-      vec3 photoStoneFine=triplanar(photoRock,surfacePosition*.16+vec3(.53,.21,.87),weights).rgb;
-      photoStone=mix(photoStone,photoStoneFine,.34);
-      rock.rgb=mix(rock.rgb,photoStone*surfaceTint,photoBlend);
-      vec3 photoSoil=mix(texture2D(photoGround,surfacePosition.xz*.07).rgb,texture2D(photoGround,surfacePosition.xz*.019+vec2(.37,.61)).rgb,.3);
-      photoSoil=mix(photoSoil,texture2D(photoGround,surfacePosition.xz*.29+vec2(.11,.83)).rgb,.16);
-      ground.rgb=mix(ground.rgb,photoSoil*surfaceTint*.92,photoBlend);
-      float cliff = 1. - smoothstep(.52, .86, normalize(surfaceNormal).y);
-      vec4 surface = mix(ground, rock, cliff);
+      vec3 spDx = dFdx(surfacePosition);
+      vec3 spDy = dFdy(surfacePosition);
+      vec4 rockProc = triplanar(rockMap, surfacePosition * .038, weights);
+      vec4 groundProc = texture2D(groundMap, surfacePosition.xz * .07);
       float macroVar = texture2D(groundMap, surfacePosition.xz * .002).a;
-      // Vegetation/soil variation on flatter, lower ground.
+      float macroNoise = texture2D(groundMap, surfacePosition.xz * .0013 + vec2(.37, .61)).a;
+      float drainage = texture2D(groundMap, surfacePosition.xz * .008).a;
+      // Splat factors: slope/height first, broken by macro noise so the
+      // boundary is irregular, then refined by PBR height below.
+      float cliffBase = 1. - smoothstep(.52, .86, normalize(surfaceNormal).y);
+      float cliff = clamp(cliffBase + (macroNoise - .5) * .5 * 4. * cliffBase * (1. - cliffBase), 0., 1.);
+      float shoreBase = 1. - smoothstep(.5, 7., surfacePosition.y);
+      float shore = clamp(shoreBase + (macroVar - .5) * .35 * 4. * shoreBase * (1. - shoreBase), 0., 1.);
+      float wet = 1. - smoothstep(-1., 2.8, surfacePosition.y);
+      vec3 groundPhoto = groundMean;
+      vec3 groundOrm = vec3(1., .92, .5);
+      vec2 groundNxy = vec2(0.);
+      vec3 rockPhoto = rockMean;
+      vec3 rockOrm = vec3(1., .88, .5);
+      vec3 rockPerturb = vec3(0.);
+      vec3 sandPhoto = sandMean;
+      vec3 sandOrm = vec3(1., .96, .5);
+      vec2 sandNxy = vec2(0.);
+      if (photoBlend > .001) {
+        if (cliff < .99) {
+          SkyPbr g = skyStochastic(groundAlbedo, groundNormal, groundOrmTex,
+            surfacePosition.xz * groundScale, spDx.xz * groundScale,
+            spDy.xz * groundScale, groundMean, 7, terrainQuality);
+          groundPhoto = g.albedo; groundOrm = g.orm; groundNxy = g.normalXY;
+        }
+        if (cliff > .01) {
+          vec3 rp;
+          SkyPbr r = skyTriplanarPbr(rockAlbedo, rockNormal, rockOrmTex,
+            surfacePosition * rockScale, spDx * rockScale, spDy * rockScale,
+            weights, rockMean, 23, terrainQuality, rp);
+          rockPhoto = r.albedo; rockOrm = r.orm; rockPerturb = rp;
+        }
+        if (shore > .01) {
+          SkyPbr s = skyStochastic(sandAlbedo, sandNormal, sandOrmTex,
+            surfacePosition.xz * sandScale, spDx.xz * sandScale,
+            spDy.xz * sandScale, sandMean, 41, terrainQuality);
+          sandPhoto = s.albedo; sandOrm = s.orm; sandNxy = s.normalXY;
+        }
+        // Height-aware splat: raised rock/sand wins the boundary,
+        // sunken ground keeps it, so edges follow the material relief.
+        cliff = clamp(cliff + (rockOrm.z - groundOrm.z) * .18 * 4. * cliff * (1. - cliff), 0., 1.);
+        shore = clamp(shore + (sandOrm.z - groundOrm.z) * .15 * 4. * shore * (1. - shore), 0., 1.);
+      }
+      vec3 groundRgb = mix(groundProc.rgb, groundPhoto * surfaceTint * groundTintMul, photoBlend);
+      vec3 rockRgb = mix(rockProc.rgb, rockPhoto * surfaceTint * rockTintMul, photoBlend);
+      vec4 surface = vec4(mix(groundRgb, rockRgb, cliff),
+                          mix(groundProc.a, rockProc.a, cliff));
       float veg = vegAmount * smoothstep(.34, .78, macroVar) * (1. - cliff) *
         (1. - smoothstep(16., 95., surfacePosition.y));
       surface.rgb = mix(surface.rgb, vegTint * (.62 + macroVar * .7), veg * .6);
-      // Strata banding on cliffs, scree lightening at mid-slopes, and a
-      // high-altitude tint (snow/pale rock) on upper terrain.
       float strataBand = .5 + .5 * sin(surfacePosition.y * 1.3 + macroVar * 10.);
       surface.rgb *= 1. + (strataBand - .5) * strataAmount * cliff;
       float scree = smoothstep(.22, .52, cliff) * (1. - smoothstep(.68, .95, cliff));
       surface.rgb = mix(surface.rgb, shoreColor * 1.06, scree * .16);
       float high = highAmount * smoothstep(52., 135., surfacePosition.y) * (1. - cliff * .45);
       surface.rgb = mix(surface.rgb, highTint * (.7 + macroVar * .45), high * .55);
-      float shore = 1. - smoothstep(.5, 7., surfacePosition.y);
-      float wet = 1. - smoothstep(-1., 2.8, surfacePosition.y);
-      vec3 sand = mix(shoreColor * (.68 + ground.a * .5),texture2D(photoSand,surfacePosition.xz*.09).rgb*surfaceTint,photoBlend);
-      float macro = texture2D(groundMap, surfacePosition.xz * .002).a;
-      float drainage=texture2D(groundMap,surfacePosition.xz*.008).a;
-      float cavity=.82+.18*smoothstep(.08,.62,surface.a);
-      // v3.5.0 micro-detail: two extra high-frequency octaves (grass/soil
-      // grain and rock flecks) faded with distance so close terrain reads
-      // photographic instead of smooth, without shimmering far away.
-      float microFade=1.-smoothstep(160.,1100.,length(vViewPosition));
-      vec4 microA=texture2D(groundMap,surfacePosition.xz*.55);
-      vec4 microB=texture2D(rockMap,surfacePosition.xz*1.35+vec2(.41,.17));
-      float microGrain=mix(microA.a,microB.a,cliff);
-      vec3 microTint=mix(microA.rgb,microB.rgb,cliff);
-      diffuseColor.rgb *= mix(surface.rgb, sand, shore) * (.65 + macro * .6 + drainage*.12) * (1. - wet * .32) * cavity;
-      diffuseColor.rgb *= mix(vec3(1.),microTint*1.65+.28,microFade*.34);
-      diffuseColor.rgb *= .9+microGrain*.22*microFade;
-      float relief = mix(ground.a * .22, rock.a * .8, cliff) * (1. - shore * .6) * (1.-photoBlend*.88);
+      vec3 sand = mix(shoreColor * (.68 + groundProc.a * .5),
+                      sandPhoto * surfaceTint * sandTintMul, photoBlend);
+      float macro = macroVar;
+      float cavity = .82 + .18 * smoothstep(.08, .62, surface.a);
+      cavity = mix(cavity, 1., photoBlend * .5);
+      vec3 blendedOrm = mix(mix(groundOrm, rockOrm, cliff), sandOrm, shore);
+      float pbrAo = blendedOrm.x;
+      float pbrRough = blendedOrm.y;
+      float microFade = (1. - smoothstep(160., 1100., length(vViewPosition))) *
+        (1. - photoBlend * .55);
+      vec4 microA = texture2D(groundMap, surfacePosition.xz * .55);
+      vec4 microB = texture2D(rockMap, surfacePosition.xz * 1.35 + vec2(.41, .17));
+      float microGrain = mix(microA.a, microB.a, cliff);
+      vec3 microTint = mix(microA.rgb, microB.rgb, cliff);
+      diffuseColor.rgb *= mix(surface.rgb, sand, shore) * (.65 + macro * .6 + drainage * .12) *
+        (1. - wet * .32) * cavity * mix(1., pbrAo, .5 * photoBlend);
+      diffuseColor.rgb *= mix(vec3(1.), microTint * 1.65 + .28, microFade * .34);
+      diffuseColor.rgb *= .9 + microGrain * .22 * microFade;
+      float relief = mix(groundProc.a * .22, rockProc.a * .8, cliff) * (1. - shore * .6) * (1. - photoBlend * .88);
+      vec3 pbrPerturb = mix(vec3(groundNxy.x, 0., groundNxy.y) * groundNormalStrength,
+                            rockPerturb * rockNormalStrength, cliff);
+      pbrPerturb = mix(pbrPerturb,
+                       vec3(sandNxy.x, 0., sandNxy.y) * sandNormalStrength, shore);
     `,
     );
     shader.fragmentShader = shader.fragmentShader.replace(
       "#include <roughnessmap_fragment>",
       `
       #include <roughnessmap_fragment>
-      roughnessFactor = mix(mix(clamp(.82 + surface.a * .15, .6, 1.),clamp(triplanar(photoRough,surfacePosition*.06,weights).g,.35,1.),photoBlend*cliff), .28, wet);
+      float procRough = clamp(.82 + surface.a * .15, .6, 1.);
+      roughnessFactor = mix(mix(procRough, clamp(pbrRough, .06, 1.), photoBlend), .28, wet);
       roughnessFactor = clamp(roughnessFactor + (macroVar - .5) * .09 - veg * .06, .06, 1.);
     `,
     );
@@ -527,17 +730,10 @@ export function terrainMaterial(previous, worldDistance, mapId) {
       vec3 r1 = cross(sigmaY, normal), r2 = cross(normal, sigmaX);
       float determinant = dot(sigmaX, r1);
       if(abs(determinant)>.000001) normal = normalize(abs(determinant) * normal - sign(determinant) * (dFdx(relief) * r1 + dFdy(relief) * r2));
-      vec3 nx=texture2D(photoNormal,surfacePosition.yz*.038).xyz*2.-1.;
-      vec3 ny=texture2D(photoNormal,surfacePosition.xz*.038).xyz*2.-1.;
-      vec3 nz=texture2D(photoNormal,surfacePosition.xy*.038).xyz*2.-1.;
-      vec3 perturb=vec3(0.,nx.x,nx.y)*weights.x+vec3(ny.x,0.,ny.y)*weights.y+vec3(nz.x,nz.y,0.)*weights.z;
-      vec3 fx=texture2D(photoNormal,surfacePosition.yz*.17).xyz*2.-1.;
-      vec3 fy=texture2D(photoNormal,surfacePosition.xz*.17).xyz*2.-1.;
-      vec3 fz=texture2D(photoNormal,surfacePosition.xy*.17).xyz*2.-1.;
-      perturb+= (vec3(0.,fx.x,fx.y)*weights.x+vec3(fy.x,0.,fy.y)*weights.y+vec3(fz.x,fz.y,0.)*weights.z)*.45;
-      normal=normalize(normal+mat3(viewMatrix)*perturb*photoBlend*(.22+cliff*.48));
-      // Procedural fine-detail normal (pebbles/cracks/grain), triplanar at
-      // two scales; always on, independent of the photographic blend.
+      float pbrFade = 1. - smoothstep(300., 2000., length(vViewPosition)) * .55;
+      normal = normalize(normal + mat3(viewMatrix) * pbrPerturb * photoBlend * .62 * pbrFade);
+      // Procedural fine-detail normal (pebbles/cracks/grain), triplanar
+      // at two scales; reduced where the PBR normal already carries it.
       vec3 dxn=texture2D(detailNormal,surfacePosition.yz*.42).xyz*2.-1.;
       vec3 dyn=texture2D(detailNormal,surfacePosition.xz*.42).xyz*2.-1.;
       vec3 dzn=texture2D(detailNormal,surfacePosition.xy*.42).xyz*2.-1.;
@@ -547,8 +743,8 @@ export function terrainMaterial(previous, worldDistance, mapId) {
       vec3 dzn2=texture2D(detailNormal,surfacePosition.xy*.11+vec2(.37,.71)).xyz*2.-1.;
       detailPerturb+=(vec3(0.,dxn2.x,dxn2.y)*weights.x+vec3(dyn2.x,0.,dyn2.y)*weights.y+vec3(dzn2.x,dzn2.y,0.)*weights.z)*.55;
       float detailFade=1.-smoothstep(400.,2400.,length(vViewPosition));
-      normal=normalize(normal+mat3(viewMatrix)*detailPerturb*(.16+.42*cliff)*(.35+.65*detailFade));
-      // v3.11.0 High/Ultra specular antialiasing: detail that changes
+      normal=normalize(normal+mat3(viewMatrix)*detailPerturb*(.16+.42*cliff)*(.35+.65*detailFade)*(1.-photoBlend*.3));
+      // Specular antialiasing (Balanced and up): detail that changes
       // within a pixel becomes roughness instead of sparkling aliases.
       if(terrainQuality>0.){vec3 dnX=dFdx(normal);vec3 dnY=dFdy(normal);
        float variance=min((dot(dnX,dnX)+dot(dnY,dnY))*2.,.18);
@@ -556,7 +752,7 @@ export function terrainMaterial(previous, worldDistance, mapId) {
     `,
     );
   };
-  mat.customProgramCacheKey = () => "skychrome-layered-pbr-3.5";
+  mat.customProgramCacheKey = () => "skychrome-stochastic-pbr-3.12";
   return mat;
 }
 

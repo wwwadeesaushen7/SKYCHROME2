@@ -18,21 +18,24 @@ The planet and nebula textures, procedural fallback terrain textures and
 rotary-cannon audio are original procedural work. The cannon audio is
 synthesized, not a recording of a real weapon.
 
-## Photographic assets added in v3.0.0
+## Generated terrain textures (v3.12.0) and HDR lighting
 
-- **Babylon.js Assets contributors**, [rockyGround_basecolor.png,
-  rockyGround_normal.png, rockyGround_metalRough.png, grass.jpg and sand.jpg](https://github.com/BabylonJS/Assets/tree/master/textures):
-  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  Bundled notice: `public/licenses/babylon-assets-cc-by-4.0.txt`.
-- **ambientCG**, [Ice 002](https://ambientcg.com/view?id=Ice002), color,
-  NormalGL and roughness maps, via the Three.js examples: CC0 1.0.
+- **Generated PBR terrain textures**: grass, rock, sand and ice albedo
+  images were generated as realistic texture images for SKYCHROME,
+  made seamless (offset-crossfade, no mirroring), colour-normalised
+  and processed into albedo/normal/ORM PBR sets by
+  `scripts/make-pbr-textures.py`. Canonical data is base64 text in
+  `texture-data/pbr/` with `manifest.json` provenance, sizes and
+  SHA-256 hashes; the build decodes them to `textures/pbr/*.jpg`.
+  The terrain shader samples them with stochastic triangular-grid
+  anti-tiling and triplanar projection so they do not repeat as
+  duplicated pictures.
 - **HDRI Haven / Poly Haven**, [Kiara 1 Dawn](https://polyhaven.com/a/kiara_1_dawn)
   and [Empty Warehouse 01](https://polyhaven.com/a/empty_warehouse_01), via
   pmndrs/drei-assets: CC0 1.0.
 
-Image files are bundled unchanged. Materials apply color tints, triplanar
-projection and blending; the dawn lighting capture is white-balanced at runtime.
-Exact upstream URLs, licenses, sizes and SHA-256 hashes are in
-`public/textures/manifest.json`. Player-facing attribution is available from
-Guide → Visual credits, at `public/credits.html` (or `credits.html` in the
-compiled website). License notices are under `licenses/` in the website.
+The dawn lighting capture is white-balanced at runtime. Exact sources,
+sizes and SHA-256 hashes are in `public/textures/manifest.json`.
+Player-facing attribution is available from Guide → Visual credits, at
+`public/credits.html` (or `credits.html` in the compiled website).
+License notices are under `licenses/` in the website.

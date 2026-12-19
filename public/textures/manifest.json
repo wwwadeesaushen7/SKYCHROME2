@@ -1,59 +1,135 @@
 [
   {
-    "file": "rock-color.png",
-    "source": "https://raw.githubusercontent.com/BabylonJS/Assets/master/textures/rockyGround_basecolor.png",
-    "license": "CC-BY-4.0",
-    "sha256": "e0f9375b366c3bd3375581a329af36fe70ded07ffee8e1156aa6a210c16f486b",
-    "bytes": 1819556
+    "file": "pbr/grass-albedo.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "4dfc194f170e90058268c0db32970c3002018ba44c4c381e2d1e5ca8ba80950e",
+    "bytes": 2032673,
+    "width": 2048,
+    "height": 2048,
+    "material": "grass",
+    "map": "albedo"
   },
   {
-    "file": "rock-normal.png",
-    "source": "https://raw.githubusercontent.com/BabylonJS/Assets/master/textures/rockyGround_normal.png",
-    "license": "CC-BY-4.0",
-    "sha256": "66fccd4db45e00fcc713907208b42aa9b64f4f26db35e9b5251b36756558b7a1",
-    "bytes": 2488211
+    "file": "pbr/grass-normal.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "fbfbf4d34278bad4ec3aa8082a9e91ffda125894ccdbe7648f2a841e088e9036",
+    "bytes": 711274,
+    "width": 1024,
+    "height": 1024,
+    "material": "grass",
+    "map": "normal"
   },
   {
-    "file": "rock-rough.png",
-    "source": "https://raw.githubusercontent.com/BabylonJS/Assets/master/textures/rockyGround_metalRough.png",
-    "license": "CC-BY-4.0",
-    "sha256": "9c92d4710faa18a7e0f547ba0ac7a312732087656b079d9548062f1df09674e8",
-    "bytes": 625737
+    "file": "pbr/grass-orm.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "378c901b6ce361a88ca8cef16a14df50cabf5e0678e5f27e9aebc22ad0e36fe7",
+    "bytes": 794841,
+    "width": 1024,
+    "height": 1024,
+    "material": "grass",
+    "map": "orm"
   },
   {
-    "file": "grass-color.jpg",
-    "source": "https://raw.githubusercontent.com/BabylonJS/Assets/master/textures/grass.jpg",
-    "license": "CC-BY-4.0",
-    "sha256": "25ebb5a3408f3a17e80ee1d56fc1290c945076ee648aacb8ac5ff6a0725fc46c",
-    "bytes": 699241
+    "file": "pbr/rock-albedo.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "ed56085a1fe4922765319f793a05f54a41d1e04aba09e408517dade83e319770",
+    "bytes": 1814297,
+    "width": 2048,
+    "height": 2048,
+    "material": "rock",
+    "map": "albedo"
   },
   {
-    "file": "sand-color.jpg",
-    "source": "https://raw.githubusercontent.com/BabylonJS/Assets/master/textures/sand.jpg",
-    "license": "CC-BY-4.0",
-    "sha256": "14e81b4cd4dad3d001bf647eef7139d0a89de38be8bd13d551e66e4eeb6b8ecd",
-    "bytes": 459719
+    "file": "pbr/rock-normal.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "732c5941ec23f235e2fe53912661517b3867b60ba6972fbf76bbde0b7de6dc6e",
+    "bytes": 764102,
+    "width": 1024,
+    "height": 1024,
+    "material": "rock",
+    "map": "normal"
   },
   {
-    "file": "ice-color.jpg",
-    "source": "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/ambientcg/Ice002_1K-JPG_Color.jpg",
-    "license": "CC0-1.0",
-    "sha256": "9aa010f0fa4e01a982e593eb5b06f82671acc9023a67d9451bbc94cacd7ef44c",
-    "bytes": 1081720
+    "file": "pbr/rock-orm.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "6324b6aadb3067a1e0f372447271e592408a533c54c7f5416f7ed296d4435ca8",
+    "bytes": 776251,
+    "width": 1024,
+    "height": 1024,
+    "material": "rock",
+    "map": "orm"
   },
   {
-    "file": "ice-normal.jpg",
-    "source": "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/ambientcg/Ice002_1K-JPG_NormalGL.jpg",
-    "license": "CC0-1.0",
-    "sha256": "f2c190e341fede5bec99c86757529e4df387dba8a1ab8127bcc85b7ed528a018",
-    "bytes": 1277023
+    "file": "pbr/sand-albedo.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "714c28db8658af07900c44a5f188628ee6828b6c82f081e4e532d6530ed9d340",
+    "bytes": 1464123,
+    "width": 2048,
+    "height": 2048,
+    "material": "sand",
+    "map": "albedo"
   },
   {
-    "file": "ice-rough.jpg",
-    "source": "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/ambientcg/Ice002_1K-JPG_Roughness.jpg",
-    "license": "CC0-1.0",
-    "sha256": "52a806348c7ddb23f201e4c1fc677e33914f0921ba7253163533daee3c4de121",
-    "bytes": 467557
+    "file": "pbr/sand-normal.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "0bf0e988acc1c99e27673d6d6f5b82a93c3a82d0f2e524645ca6b5b6443fc458",
+    "bytes": 501918,
+    "width": 1024,
+    "height": 1024,
+    "material": "sand",
+    "map": "normal"
+  },
+  {
+    "file": "pbr/sand-orm.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "5ff47e1f16f79be7f291e762a501c7a7ecc0592706d6027015f8105ed28f48cb",
+    "bytes": 623462,
+    "width": 1024,
+    "height": 1024,
+    "material": "sand",
+    "map": "orm"
+  },
+  {
+    "file": "pbr/ice-albedo.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "5dbc7085b29d7b59810462a70a6808bfeb0eca2fa4d75aa3556fc09c245e8c54",
+    "bytes": 1036684,
+    "width": 2048,
+    "height": 2048,
+    "material": "ice",
+    "map": "albedo"
+  },
+  {
+    "file": "pbr/ice-normal.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "32790118764c06fc65a4e2fb82e2adda91c522f0bd8be40f8decdb6bad553465",
+    "bytes": 525785,
+    "width": 1024,
+    "height": 1024,
+    "material": "ice",
+    "map": "normal"
+  },
+  {
+    "file": "pbr/ice-orm.jpg",
+    "source": "Generated realistic texture image for SKYCHROME, made seamless and processed into a PBR set by scripts/make-pbr-textures.py (see textures/pbr/manifest.json)",
+    "license": "Generated for SKYCHROME",
+    "sha256": "859f012718a75e26ee0c3aecb418584ecbbc15d5e31655a733ae2507ac5d4998",
+    "bytes": 546422,
+    "width": 1024,
+    "height": 1024,
+    "material": "ice",
+    "map": "orm"
   },
   {
     "file": "sky-dawn.hdr",

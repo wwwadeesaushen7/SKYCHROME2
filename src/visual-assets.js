@@ -19,7 +19,7 @@ function track(promise, name) {
     })
     .finally(() => visualAssets.pending--);
 }
-function image(name, color = false, normal = false) {
+function imageEntry(name, color = false, normal = false) {
   if (cache.has(name)) return cache.get(name);
   const texture = new T.Texture();
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
@@ -30,71 +30,114 @@ function image(name, color = false, normal = false) {
   // Neutral 1x1 placeholder: Three's empty texture is (0,0,0,0), so a
   // permanently failed map would black out unconditional consumers
   // (Space rocks), decode as a (-1,-1,-1) normal and zero roughness.
-  // loaded stays false, so terrain photographic blend is unchanged.
+  // loaded stays false, so terrain photographic blend is unchanged and
+  // the procedural terrain fallback remains visible.
   texture.image = {
     data: new Uint8Array(normal ? [128, 128, 255, 255] : [255, 255, 255, 255]),
     width: 1,
     height: 1,
   };
   texture.needsUpdate = true;
-  const ready = track(
-    new Promise((resolve, reject) => {
-      const bitmap = new Image();
-      bitmap.onload = () => {
-        texture.image = bitmap;
-        texture.needsUpdate = true;
-        entry.loaded = true;
-        resolve(texture);
-      };
-      bitmap.onerror = () =>
-        reject(new Error("Bundled texture could not be loaded"));
-      bitmap.src = url(name);
-    }),
-    name,
-  );
-  const entry = { texture, ready, loaded: false };
+  const entry = {
+    texture,
+    loaded: false,
+    started: false,
+    ready: null,
+    start() {
+      if (entry.started) return entry.ready;
+      entry.started = true;
+      entry.ready = track(
+        new Promise((resolve, reject) => {
+          const bitmap = new Image();
+          bitmap.onload = () => {
+            texture.image = bitmap;
+            texture.needsUpdate = true;
+            entry.loaded = true;
+            resolve(texture);
+          };
+          bitmap.onerror = () =>
+            reject(new Error("Bundled texture could not be loaded"));
+          bitmap.src = url(name);
+        }),
+        name,
+      );
+      return entry.ready;
+    },
+  };
   cache.set(name, entry);
   return entry;
 }
-let terrain;
+
+// Round 9 generated PBR sets (scripts/make-pbr-textures.py ->
+// texture-data/pbr/manifest.json). meanLinear is the decoded albedo
+// mean in linear space, used by the stochastic sampler's variance-
+// preserving contrast restoration; normalStrength scales the shader
+// normal perturb per material. Albedo is sRGB; normal/ORM are linear.
+export const PBR_MATERIALS = {
+  grass: { meanLinear: [0.112608, 0.204047, 0.048264], normalStrength: 0.8 },
+  rock: { meanLinear: [0.2513, 0.206579, 0.161619], normalStrength: 1.0 },
+  sand: { meanLinear: [0.571338, 0.408881, 0.229642], normalStrength: 0.55 },
+  ice: { meanLinear: [0.462138, 0.606214, 0.717156], normalStrength: 0.75 },
+};
+// Which generated material fills each terrain role, per map. Only the
+// sets a map needs are loaded: azure grass+rock+sand, canyon/caldera
+// rock+sand, glacier ice only.
+export function terrainMaterialSets(mapId) {
+  if (mapId === "glacier")
+    return { ground: "ice", rock: "ice", sand: "ice" };
+  if (mapId === "canyon" || mapId === "caldera")
+    return { ground: "rock", rock: "rock", sand: "sand" };
+  return { ground: "grass", rock: "rock", sand: "sand" };
+}
+const sets = new Map();
 let activeTerrainMap;
-// activate=false only borrows textures (Space rocks); it must not change
-// the blend for the terrain map actually being shown.
+function materialSet(material, load) {
+  let set = sets.get(material);
+  if (!set) {
+    const entries = {
+      albedo: imageEntry(`pbr/${material}-albedo.jpg`, true),
+      normal: imageEntry(`pbr/${material}-normal.jpg`, false, true),
+      orm: imageEntry(`pbr/${material}-orm.jpg`),
+    };
+    set = {
+      material,
+      albedo: entries.albedo.texture,
+      normal: entries.normal.texture,
+      orm: entries.orm.texture,
+      meanLinear: [...PBR_MATERIALS[material].meanLinear],
+      normalStrength: PBR_MATERIALS[material].normalStrength,
+      entries,
+      get loaded() {
+        return Object.values(entries).every((e) => e.loaded);
+      },
+    };
+    sets.set(material, set);
+  }
+  if (load) {
+    const fresh = Object.values(set.entries).filter((e) => !e.started);
+    if (fresh.length) {
+      Promise.allSettled(fresh.map((e) => e.start())).then(() => {
+        // Re-evaluate the map active at settlement, not the first caller.
+        if (activeTerrainMap) photographicTerrain(activeTerrainMap);
+      });
+    }
+  }
+  return set;
+}
+// activate=false only borrows the rock set (Space rocks); it must not
+// change the blend for the terrain map actually being shown, and it
+// does not load ground/sand sets the borrower does not need.
 export function photographicTerrain(mapId, activate = true) {
   if (activate) activeTerrainMap = mapId;
-  if (!terrain) {
-    terrain = {
-      rock: image("rock-color.png", true),
-      normal: image("rock-normal.png", false, true),
-      rough: image("rock-rough.png"),
-      grass: image("grass-color.jpg", true),
-      sand: image("sand-color.jpg", true),
-      ice: image("ice-color.jpg", true),
-      iceNormal: image("ice-normal.jpg", false, true),
-      iceRough: image("ice-rough.jpg"),
-    };
-    Promise.allSettled(Object.values(terrain).map((v) => v.ready)).then(() => {
-      // Re-evaluate the map active at settlement, not the first caller.
-      if (activeTerrainMap) photographicTerrain(activeTerrainMap);
-    });
+  const roles = terrainMaterialSets(mapId);
+  const ground = materialSet(roles.ground, activate);
+  const rock = materialSet(roles.rock, true);
+  const sand = materialSet(roles.sand, activate);
+  if (activate) {
+    const required = [...new Set([ground, rock, sand])];
+    photographicBlend.value = required.every((s) => s.loaded) ? 1 : 0;
   }
-  const frozen = mapId === "glacier";
-  const required = frozen
-    ? [terrain.ice, terrain.iceNormal, terrain.iceRough]
-    : [terrain.rock, terrain.normal, terrain.rough, terrain.sand, mapId === "azure" ? terrain.grass : terrain.rock];
-  if (activate) photographicBlend.value = required.every((v) => v.loaded) ? 1 : 0;
-  return {
-    rock: (frozen ? terrain.ice : terrain.rock).texture,
-    ground: (frozen
-      ? terrain.ice
-      : mapId === "azure"
-        ? terrain.grass
-        : terrain.rock
-    ).texture,
-    normal: (frozen ? terrain.iceNormal : terrain.normal).texture,
-    rough: (frozen ? terrain.iceRough : terrain.rough).texture,
-    sand: (frozen ? terrain.ice : terrain.sand).texture,
-  };
+  return { ground, rock, sand };
 }
 
 // Radiance RGBE scanlines. Bundled HDRI Haven maps use modern per-channel RLE.

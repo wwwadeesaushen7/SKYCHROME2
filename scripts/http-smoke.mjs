@@ -3,7 +3,7 @@ const dist=path.resolve(process.argv[2]||"dist");
 const srv=spawn(process.execPath,[path.join(import.meta.dirname,"serve.mjs"),dist,"0"],{stdio:["ignore","pipe","inherit"]});
 try{
  const port=await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(new Error("server start timeout")),10000); srv.stdout.on("data",d=>{const m=String(d).match(/127\.0\.0\.1:(\d+)/); if(m){clearTimeout(t);resolve(m[1])}}); srv.on("exit",c=>{clearTimeout(t);reject(new Error("server exited "+c))})});
- const files=new Set(["/","/index.html","/favicon.svg","/account-config.json","/credits.html","/textures/manifest.json","/textures/rock-color.png","/audio/lobby-theme.mp3","/audio/match-theme.mp3"]);
+ const files=new Set(["/","/index.html","/favicon.svg","/account-config.json","/credits.html","/textures/manifest.json","/textures/pbr/grass-albedo.jpg","/textures/pbr/rock-normal.jpg","/textures/pbr/sand-orm.jpg","/textures/pbr/ice-albedo.jpg","/textures/pbr/manifest.json","/audio/lobby-theme.mp3","/audio/match-theme.mp3"]);
  const html=await readFile(path.join(dist,"index.html"),"utf8");
  for(const m of html.matchAll(/(?:href|src)="\.\/([^"]+)"/g)) files.add("/"+m[1]);
  for(const f of await readdir(path.join(dist,"assets"))){

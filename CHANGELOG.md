@@ -1,5 +1,46 @@
 # Changelog
 
+## 3.12.0 — Round 9 (generated realistic PBR terrain textures, anti-tiling)
+
+- User-requested texture round after the Round 8 safe-limit stop.
+  Grass, rock, sand and ice albedo images were generated as realistic
+  texture images for SKYCHROME, then made truly seamless by separable
+  offset-crossfade with plateau weights (no mirroring, no duplicated
+  symmetry), colour-normalised to game-ready means, and processed into
+  real PBR sets by `scripts/make-pbr-textures.py`: 2048 albedo,
+  1024 OpenGL normal and 1024 ORM (R=AO/cavity, G=roughness, B=height),
+  all wrap-filtered so every map is seamless. Opposite-edge
+  discontinuity after processing is comparable to adjacent-pixel
+  difference (ratios about 1.02-1.10, 1.04-1.16 after JPEG).
+- Canonical texture data is base64 text in `texture-data/pbr/` with a
+  manifest (dimensions, bytes, SHA-256, mean linear colour, roughness
+  and normal-strength metadata, provenance); the build decodes and
+  validates it into `dist/textures/pbr/*.jpg`, failing on any mismatch.
+  This keeps the set uploadable through text-only source snapshots.
+- Terrain shader now uses the method realistic games use against
+  duplicated pictures: stochastic triangular-grid sampling
+  (Heitz-Neyret style) with hashed per-vertex rotation+offset,
+  sharpened barycentric blending, variance-preserving contrast
+  restoration, inverse-rotated normals and `textureGrad` mip control.
+  Rock/ice-cliff role is triplanar (each plane stochastic, own seed);
+  ground/sand are planar with different seeds. Splat blending is
+  height-aware (ORM B) plus macro noise; AO and roughness come from
+  the blended ORM. Low gets stochastic albedo, Balanced adds
+  stochastic normal, High/Ultra add stochastic ORM; single-tap maps
+  use the dominant vertex transform. No tier was lowered.
+- Loader lazy-loads only the sets a map needs (azure grass+rock+sand,
+  canyon/caldera rock+sand, glacier ice); Space rocks borrow the rock
+  set (ORM green as roughness, no aoMap). Failed sets keep neutral
+  placeholders and the procedural fallback, as before.
+- Old Babylon/ambientCG photographic terrain binaries and their
+  credits are removed; HDR lighting captures are unchanged. Surface
+  tints were recalibrated by mean-colour arithmetic for the new
+  albedos. Saves, settings and controls are untouched.
+- Not GPU/browser/play verified: shader is source-checked and texture
+  previews (2x2 tiling, normal/ORM, stochastic-vs-plain simulation)
+  were inspected, but in-game appearance and frame cost still need
+  real screenshots/device evidence.
+
 ## 3.11.7 — Round 8 (safe blind-update limit check)
 
 - Ranked can launch from the deck again: profile-change reselection is

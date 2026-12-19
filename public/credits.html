@@ -35,38 +35,18 @@
     <a href="./">← Back to SKYCHROME</a>
     <h1>Visual credits</h1>
     <p>
-      SKYCHROME v3.11.7 combines original procedural aircraft and scenery with
-      the following photographic materials and lighting captures.
+      SKYCHROME v3.12.0 combines original procedural aircraft and scenery with
+      generated realistic terrain textures and the following lighting captures.
     </p>
-    <h2>Rock, grass and sand</h2>
+    <h2>Generated terrain textures</h2>
     <p>
-      Rocky Ground base color, normal and metallic/roughness maps; grass.jpg;
-      and sand.jpg by the
-      <a href="https://github.com/BabylonJS/Assets"
-        >Babylon.js Assets contributors</a
-      >. Licensed under
-      <a href="https://creativecommons.org/licenses/by/4.0/"
-        >Creative Commons Attribution 4.0 International</a
-      >. The images are bundled unchanged; the game applies surface projection,
-      color tints and material blending.
-    </p>
-    <p>
-      <a href="./licenses/babylon-assets-cc-by-4.0.txt">Bundled license text</a>
-      ·
-      <a href="https://github.com/BabylonJS/Assets/tree/master/textures"
-        >Original assets</a
-      >
-    </p>
-    <h2>Ice</h2>
-    <p>
-      <a href="https://ambientcg.com/view?id=Ice002">Ice 002</a> by ambientCG,
-      under
-      <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>.
-      Color, OpenGL normal and roughness maps are distributed through the
-      <a
-        href="https://github.com/mrdoob/three.js/tree/dev/examples/textures/ambientcg"
-        >Three.js examples</a
-      >.
+      Grass, rock, sand and ice textures were generated as realistic
+      texture images for SKYCHROME, then made seamless, colour-matched
+      and processed into albedo, normal and ORM (ambient occlusion,
+      roughness, height) PBR sets. The terrain shader samples them with
+      stochastic anti-tiling and triplanar projection, the method
+      realistic games use so textures do not repeat as duplicated
+      pictures.
     </p>
     <h2>HDR lighting</h2>
     <p>

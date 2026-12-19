@@ -1,6 +1,6 @@
 {
   "name": "skychrome",
-  "version": "3.11.7",
+  "version": "3.12.0",
   "private": true,
   "type": "module",
   "scripts": {

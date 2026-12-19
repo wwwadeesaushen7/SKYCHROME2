@@ -37,9 +37,9 @@ test("failed photographic maps keep neutral placeholders, blend off", async () =
   for (const i of images) i.onerror();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(photographicBlend.value, 0);
-  assert.deepEqual([...maps.rock.image.data], [255,255,255,255]);
-  assert.deepEqual([...maps.normal.image.data], [128,128,255,255]);
-  assert.deepEqual([...maps.rough.image.data], [255,255,255,255]);
+  assert.deepEqual([...maps.rock.albedo.image.data], [255,255,255,255]);
+  assert.deepEqual([...maps.rock.normal.image.data], [128,128,255,255]);
+  assert.deepEqual([...maps.rock.orm.image.data], [255,255,255,255]);
 });
 
 test("planet seam columns are not duplicated", () => {

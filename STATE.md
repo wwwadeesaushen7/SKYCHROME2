@@ -2,28 +2,38 @@
 
 ## Exact checkpoint
 
-- **v3.11.7 Round 8**, local tested checkpoint made 2026-12-15 from
-  v3.11.6 Round 7 (itself from the supplied **v3.10.1** Netlify ZIP).
-  Supplied originals were not modified. No optimisation downgrade, fake
-  asset/upscale, palette/exposure/saturation guess or handling change
-  was made. Auto quality remains opt-in/off by default.
-- Changes: see `CHANGELOG.md`. Tests and limits: see `VALIDATION.md`.
-- **Safe blind-update limit reached. Automatic blind rounds should stop
-  after this checkpoint.** Remaining meaningful work needs GPU
-  screenshots/video, play, real devices/browsers, configured cloud
-  accounts or ears; more blind tuning could reasonably make the game
-  look or feel worse.
-- **Not GPU/browser/play/ear verified.** Do not present visuals, audio,
-  performance or cloud behaviour as screenshot/ear/device proven.
-- Fonts use the exact hashed filenames already in SKYCHROME2, with
-  unchanged content, so a text snapshot needs no new binary files.
+- **v3.12.0 Round 9**, local tested checkpoint made 2026-12-19 from
+  v3.11.7 Round 8 (itself from the supplied **v3.10.1** Netlify ZIP),
+  on the user's explicit request for generated realistic textures
+  without duplicated pictures. Supplied originals were not modified.
+  No optimisation downgrade, fake asset/upscale or handling change;
+  saves/settings/controls untouched; Auto quality remains opt-in/off.
+- Terrain textures are generated PBR sets (grass/rock/sand/ice:
+  2048 albedo, 1024 normal, 1024 ORM) made seamless by offset-
+  crossfade, stored as base64 text in `texture-data/pbr/` and decoded
+  by the build into `dist/textures/pbr/`. The shader samples them
+  with stochastic triangular-grid anti-tiling (Heitz-Neyret style),
+  triplanar rock, height-aware splat, ORM AO/roughness. See
+  `CHANGELOG.md`; tests and limits in `VALIDATION.md`.
+- Old Babylon/ambientCG terrain binaries and credits are removed
+  locally; their GitHub copies still need deletion by main (the
+  text-snapshot route cannot delete binaries):
+  public/textures/rock-color.png, rock-normal.png, rock-rough.png,
+  grass-color.jpg, sand-color.jpg, ice-color.jpg, ice-normal.jpg,
+  ice-rough.jpg, and public/licenses/babylon-assets-cc-by-4.0.txt.
+  HDRs unchanged. Fonts keep their hashed SKYCHROME2 filenames and
+  PBR textures travel as base64 text, so no new binaries to upload.
+- **Not GPU/browser/play/ear verified.** Texture previews and a CPU
+  stochastic-sampling simulation were inspected; in-game appearance
+  and frame cost need GPU screenshots/video. Automatic blind rounds
+  remain stopped; this was a single user-requested texture round.
 
 ## Directory main should upload
 
 Upload the **contents of `~/workspace/games/skychrome/source/`** to
 `wwwadeesaushen7/SKYCHROME2`, respecting `.gitignore` — i.e. exclude
 `node_modules/` and `dist/`. Keep `wwwadeesaushen7/SKYCHROME` as backup.
-Round 8 work stayed local: no GitHub use, upload, publishing, schedule
+Round 9 work stayed local: no GitHub use, upload, publishing, schedule
 or contact. The tree contains no scratch, caches, nested backup ZIPs or
 secrets; the supplied account config has empty values. Baselines and ZIP
 deliverables live outside this source tree.
